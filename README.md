@@ -6,18 +6,10 @@ Internal console for Velo staff. It covers moderation, host verification, refund
 
 ```bash
 yarn install
-cp .env.example .env.local   # then fill in SESSION_SECRET and ADMIN_DEV_PASSWORD
 yarn dev                     # http://localhost:3100
 ```
 
-Sign in with a staff email from `src/server/seed.ts` and the `ADMIN_DEV_PASSWORD` from `.env.local`. Each seeded account has a different role, so you can see what each role can and can't do:
-
-| Email | Role |
-|---|---|
-| paul@velo.events | Owner |
-| kemi@velo.events | Finance |
-| chidi@velo.events | Trust & safety |
-| zainab@velo.events | Support |
+Sign-in is open: click **Sign in** and you're in as the Admin (Paul Isaiah). There's no email or password. Put real staff auth back (the backend's `/admin/auth` endpoints) before connecting real data.
 
 ## How it fits together
 

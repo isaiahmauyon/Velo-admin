@@ -1,6 +1,5 @@
 'use server';
 
-import { timingSafeEqual } from 'node:crypto';
 import { revalidatePath } from 'next/cache';
 import { cookies } from 'next/headers';
 import { redirect, unstable_rethrow } from 'next/navigation';
@@ -14,35 +13,10 @@ export type ActionResult = { ok: true; message?: string } | { ok: false; error: 
 
 // ---------- Sign-in ----------
 
-const attempts = new Map<string, { count: number; until: number }>();
-const MAX_ATTEMPTS = 5;
-const LOCK_MS = 15 * 60_000;
-
-function passwordMatches(input: string) {
-  const expected = process.env.ADMIN_DEV_PASSWORD ?? '';
-  if (expected.length < 12) return false;
-  const a = Buffer.from(input);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
-
+/** Open sign-in: one click signs in as the first active admin. No email or password. */
 export async function signIn(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
-  if ((process.env.ADMIN_DEV_PASSWORD ?? '').length < 12) {
-    return { ok: false, error: 'Sign-in isn’t set up. Set ADMIN_DEV_PASSWORD (12+ characters) on the server.' };
-  }
-  const email = String(form.get('email') ?? '').trim().toLowerCase();
-  const password = String(form.get('password') ?? '');
-  const lock = attempts.get(email);
-  if (lock && lock.until > Date.now() && lock.count >= MAX_ATTEMPTS) {
-    return { ok: false, error: 'Too many tries. Wait 15 minutes, then try again.' };
-  }
-  const admin = db().admins.find((a) => a.email === email && a.status === 'active');
-  if (!admin || !passwordMatches(password)) {
-    const count = (lock && lock.until > Date.now() ? lock.count : 0) + 1;
-    attempts.set(email, { count, until: Date.now() + LOCK_MS });
-    return { ok: false, error: 'That email and password don’t match a staff account.' };
-  }
-  attempts.delete(email);
+  const admin = db().admins.find((a) => a.role === 'owner' && a.status === 'active');
+  if (!admin) return { ok: false, error: 'There’s no active admin account to sign in as.' };
   await startSession(admin, 'Signed in');
   redirect(safeNext(form.get('next')));
 }
