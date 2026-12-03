@@ -1,34 +1,44 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ActionDialog } from '@/components/action-dialog';
+import { RefundSummary, channelLabels } from '@/components/order-bits';
+import { EmailsCard, NotesCard } from '@/components/staff-panels';
 import { Card, CardHeader, Empty, Field, PageHeader, Pill, Status, TextField } from '@/components/ui-bits';
 import { formatDateTime, formatNaira, timeAgo } from '@/lib/format';
 import { can } from '@/lib/permissions';
-import { EmailsCard, NotesCard } from '@/components/staff-panels';
-import { changeOrderEmail, declineRefund, refundOrder, renameTicket, resendTickets, retryRefund, transferTicket } from '@/server/actions';
+import { addNote, changeOrderEmail, declineRefund, manualRefund, refundOrder, renameTicket, resendTickets, transferTicket, unblockEmail, verifyPayment } from '@/server/api-actions';
+import type { ScanView, TicketView } from '@/server/api/mappers';
+import { fetchOrder } from '@/server/api/orders';
+import { fetchNotes, fetchOrderEmails } from '@/server/api/staff-panels';
 import { requireAdmin } from '@/server/auth';
-import { getOrder } from '@/server/queries';
 
-const channel = { card: 'Card', bank_transfer: 'Bank transfer', ussd: 'USSD', free: 'Free' } as const;
-const scanResult = {
+const scanResult: Record<string, readonly ['green' | 'amber' | 'red', string]> = {
   admitted: ['green', 'Let in'],
   already_used: ['amber', 'Already used'],
   void: ['red', 'Void ticket'],
   wrong_event: ['red', 'Wrong event'],
-} as const;
+};
 
 export async function generateMetadata({ params }: PageProps<'/orders/[id]'>) {
-  return { title: getOrder((await params).id)?.order.reference ?? 'Order' };
+  const data = await fetchOrder((await params).id).catch(() => null);
+  return { title: data?.order.reference ?? 'Order' };
 }
 
 export default async function OrderPage({ params }: PageProps<'/orders/[id]'>) {
   const admin = await requireAdmin();
-  const data = getOrder((await params).id);
+  const data = await fetchOrder((await params).id);
   if (!data) notFound();
-  const { order, event, disputes, webhooks, notes, emails, suppressed } = data;
+  const { order, tickets, scans, disputes } = data;
+  const [notes, mail] = await Promise.all([fetchNotes('order', order.id), fetchOrderEmails(order.reference, order.buyerEmail)]);
   const support = can(admin.role, 'orders.support') ? undefined : 'Your role can’t do this.';
   const refund = can(admin.role, 'orders.refund') ? undefined : 'Only finance and admins can refund.';
-  const active = order.status !== 'refunded' && order.status !== 'cancelled';
+  const payments = can(admin.role, 'payments.manage') ? undefined : 'Only finance and admins can do this.';
+  const active = order.status === 'paid' || order.status === 'free' || order.status === 'refund_requested';
+  const quantity = order.quantity ?? tickets.length;
+
+  // Door scans come as one list for the order; put each under its ticket when the scan says which.
+  const scansFor = (t: TicketView) => scans.filter((s) => (s.ticketId && s.ticketId === t.id) || (s.ticketCode && s.ticketCode === t.code));
+  const unmatched = scans.filter((s) => !tickets.some((t) => scansFor(t).includes(s)));
 
   return (
     <>
@@ -39,23 +49,45 @@ export default async function OrderPage({ params }: PageProps<'/orders/[id]'>) {
           <>
             <Status value={order.status} />{' '}
             <span className="ml-2">
-              {order.quantity} ticket{order.quantity > 1 ? 's' : ''} for{' '}
-              <Link href={`/events/${order.eventId}`} className="font-semibold text-white hover:text-lime">
-                {order.eventTitle}
-              </Link>
+              {quantity > 0 && <>{quantity} ticket{quantity > 1 ? 's' : ''}</>}
+              {order.eventTitle && (
+                <>
+                  {quantity > 0 ? ' for ' : ''}
+                  {order.eventId ? (
+                    <Link href={`/events/${order.eventId}`} className="font-semibold text-white hover:text-lime">
+                      {order.eventTitle}
+                    </Link>
+                  ) : (
+                    <span className="font-semibold text-white">{order.eventTitle}</span>
+                  )}
+                </>
+              )}
             </span>
           </>
         }
         actions={
           <>
+            {order.status === 'awaiting_payment' && (
+              <ActionDialog
+                action={verifyPayment}
+                fields={{ id: order.id }}
+                tone="outline"
+                label="Check with Paystack"
+                title="Ask Paystack if this was paid?"
+                description="If Paystack shows a successful charge, Velo issues the tickets and emails them to the buyer. If not, nothing changes."
+                reason="none"
+                confirmLabel="Check"
+                disabledReason={payments}
+              />
+            )}
             {active && (
               <ActionDialog
                 action={resendTickets}
-                fields={{ id: order.id }}
+                fields={{ id: order.id, email: order.buyerEmail ?? '' }}
                 tone="outline"
                 label="Resend tickets"
                 title="Email the tickets again?"
-                description={`Tickets and the receipt go to ${order.buyerEmail}. Ask them to check spam first.`}
+                description={order.buyerEmail ? `Tickets and the receipt go to ${order.buyerEmail}. Ask them to check spam first.` : 'Tickets and the receipt go to the buyer’s email. Ask them to check spam first.'}
                 reason="none"
                 confirmLabel="Send"
                 disabledReason={support}
@@ -75,11 +107,12 @@ export default async function OrderPage({ params }: PageProps<'/orders/[id]'>) {
             {(order.status === 'paid' || order.status === 'refund_requested') && (
               <ActionDialog
                 action={refundOrder}
-                fields={{ id: order.id }}
+                // The nonce is made per render and becomes the Idempotency-Key (see api-actions).
+                fields={{ id: order.id, nonce: crypto.randomUUID() }}
                 tone="danger"
                 label="Refund"
                 title={`Refund ${order.reference}?`}
-                description={<><b className="text-white">{formatNaira(order.subtotal)}</b> goes back to {order.buyerName} (the {formatNaira(order.fee)} service fee isn’t returned) and all {order.quantity} tickets stop working. This can’t be undone.</>}
+                description={<RefundSummary order={order} />}
                 disabledReason={refund}
               />
             )}
@@ -90,96 +123,102 @@ export default async function OrderPage({ params }: PageProps<'/orders/[id]'>) {
       {order.refundStatus === 'failed' && (
         <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-[#ff6b6b]/25 bg-[#ff6b6b]/10 px-4 py-3 text-sm text-[#ffb0b0]">
           <span className="flex-1">
-            <span className="font-semibold">Refund failed:</span> {order.refundFailureReason}
+            <span className="font-semibold">Refund failed{order.refundFailureReason ? ':' : '.'}</span> {order.refundFailureReason}
           </span>
-          <RefundFixes id={order.id} disabledReason={can(admin.role, 'payments.manage') ? undefined : 'Only finance and admins can do this.'} />
+          <ActionDialog
+            action={manualRefund}
+            fields={{ id: order.id }}
+            tone="outline"
+            label="Paid by transfer"
+            title="Mark as paid back by bank transfer?"
+            description="Use this after finance has sent the money to the buyer’s bank account by hand."
+            reasonPlaceholder="Transfer reference and date"
+            disabledReason={payments}
+          />
         </div>
       )}
 
       <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
         <div className="space-y-4">
           <Card>
-            <CardHeader title={`Tickets (${order.tickets.length})`} action={order.lastEmailedAt ? <span className="text-xs text-muted-foreground">Last emailed {timeAgo(order.lastEmailedAt)}</span> : undefined} />
-            <ul className="divide-y divide-white/[0.06]">
-              {order.tickets.map((t) => (
-                <li key={t.code} className="px-5 py-4">
-                  <div className="flex flex-wrap items-start gap-3">
-                    <div className="min-w-0 flex-1">
-                      <p className="flex flex-wrap items-center gap-2">
-                        <code className="text-sm font-semibold">{t.code}</code>
-                        <Status value={t.status} />
-                        <Pill tone="gray">{t.tierName}</Pill>
-                      </p>
-                      <p className="mt-1 text-sm">
-                        {t.attendeeName} <span className="text-muted-foreground">· {t.attendeeEmail}</span>
-                      </p>
-                      {t.replacedCode && <p className="mt-0.5 text-xs text-muted-foreground">Replaces {t.replacedCode}, which no longer works.</p>}
+            <CardHeader title={`Tickets (${tickets.length})`} action={order.lastEmailedAt ? <span className="text-xs text-muted-foreground">Last emailed {timeAgo(order.lastEmailedAt)}</span> : undefined} />
+            {tickets.length ? (
+              <ul className="divide-y divide-white/[0.06]">
+                {tickets.map((t) => (
+                  <li key={t.code} className="px-5 py-4">
+                    <div className="flex flex-wrap items-start gap-3">
+                      <div className="min-w-0 flex-1">
+                        <p className="flex flex-wrap items-center gap-2">
+                          <code className="text-sm font-semibold">{t.code}</code>
+                          <Status value={t.status} />
+                          {t.tierName && <Pill tone="gray">{t.tierName}</Pill>}
+                        </p>
+                        {(t.attendeeName || t.attendeeEmail) && (
+                          <p className="mt-1 text-sm">
+                            {t.attendeeName}
+                            {t.attendeeEmail && <span className="text-muted-foreground">{t.attendeeName ? ' · ' : ''}{t.attendeeEmail}</span>}
+                          </p>
+                        )}
+                        {t.replacedCode && <p className="mt-0.5 text-xs text-muted-foreground">Replaces {t.replacedCode}, which no longer works.</p>}
+                      </div>
+                      {t.status === 'valid' && (
+                        <span className="flex gap-1.5">
+                          <ActionDialog
+                            action={renameTicket}
+                            fields={{ id: order.id, code: t.code }}
+                            tone="outline"
+                            label="Fix name"
+                            title="Fix the name on this ticket"
+                            description="For typos and nicknames. The code stays the same, so the guest can keep using the ticket they have."
+                            reason="none"
+                            confirmLabel="Save name"
+                            disabledReason={support}
+                          >
+                            <TextField label="Guest’s full name" name="name" defaultValue={t.attendeeName} required />
+                          </ActionDialog>
+                          <ActionDialog
+                            action={transferTicket}
+                            fields={{ id: order.id, code: t.code }}
+                            tone="outline"
+                            label="Give to someone else"
+                            title="Move this ticket to another guest"
+                            description="They get a new ticket code by email. The old code stops working at the door straight away."
+                            confirmLabel="Move ticket"
+                            reasonPlaceholder="Who asked for this, and how you checked it was them"
+                            disabledReason={support}
+                          >
+                            <TextField label="New guest’s full name" name="name" required />
+                            <TextField label="New guest’s email" name="email" type="email" required />
+                          </ActionDialog>
+                        </span>
+                      )}
                     </div>
-                    {t.status === 'valid' && (
-                      <span className="flex gap-1.5">
-                        <ActionDialog
-                          action={renameTicket}
-                          fields={{ id: order.id, code: t.code }}
-                          tone="outline"
-                          label="Fix name"
-                          title="Fix the name on this ticket"
-                          description="For typos and nicknames. The code stays the same, so the guest can keep using the ticket they have."
-                          reason="none"
-                          confirmLabel="Save name"
-                          disabledReason={support}
-                        >
-                          <TextField label="Guest’s full name" name="name" defaultValue={t.attendeeName} required />
-                        </ActionDialog>
-                        <ActionDialog
-                          action={transferTicket}
-                          fields={{ id: order.id, code: t.code }}
-                          tone="outline"
-                          label="Give to someone else"
-                          title="Move this ticket to another guest"
-                          description="They get a new ticket code by email. The old code stops working at the door straight away."
-                          confirmLabel="Move ticket"
-                          reasonPlaceholder="Who asked for this, and how you checked it was them"
-                          disabledReason={support}
-                        >
-                          <TextField label="New guest’s full name" name="name" required />
-                          <TextField label="New guest’s email" name="email" type="email" required />
-                        </ActionDialog>
-                      </span>
-                    )}
-                  </div>
-                  {t.scans.length > 0 && (
-                    <ul className="mt-3 space-y-1 rounded-lg bg-white/[0.03] px-3 py-2 text-xs">
-                      {t.scans.map((s) => (
-                        <li key={s.at + s.result} className="flex flex-wrap items-center gap-2">
-                          <Pill tone={scanResult[s.result][0]}>{scanResult[s.result][1]}</Pill>
-                          <span className="text-muted-foreground">
-                            {formatDateTime(s.at)} · {s.gate} · {s.scannedBy}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </li>
-              ))}
-            </ul>
+                    <Scans scans={scansFor(t)} />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <Empty title="No tickets on this order" />
+            )}
+            {unmatched.length > 0 && (
+              <div className="border-t border-white/[0.06] px-5 py-4">
+                <p className="text-xs font-semibold text-muted-foreground">Door scans</p>
+                <Scans scans={unmatched} showCode />
+              </div>
+            )}
           </Card>
 
-          {(disputes.length > 0 || webhooks.length > 0) && (
+          {disputes.length > 0 && (
             <Card>
-              <CardHeader title="Payment events" />
+              <CardHeader title="Chargebacks" />
               <ul className="divide-y divide-white/[0.06] text-sm">
                 {disputes.map((d) => (
                   <li key={d.id} className="px-5 py-3">
                     <Status value={d.status} /> <span className="ml-1 font-semibold">Chargeback</span>
-                    <span className="text-muted-foreground"> · {d.reason}</span>
-                    <Link href="/payments" className="ml-2 text-xs font-semibold text-lime hover:underline">Open in payment checks</Link>
-                  </li>
-                ))}
-                {webhooks.map((w) => (
-                  <li key={w.id} className="px-5 py-3">
-                    <code className="text-xs">{w.event}</code> <Status value={w.status} />
-                    <span className="ml-2 text-xs text-muted-foreground">{formatDateTime(w.receivedAt)}</span>
-                    {w.error && <span className="mt-1 block text-xs text-[#ff8a8a]">{w.error}</span>}
+                    {d.amount !== undefined && <span className="ml-1">{formatNaira(d.amount)}</span>}
+                    {d.reason && <span className="text-muted-foreground"> · {d.reason}</span>}
+                    {d.dueBy && d.status === 'open' && <span className="text-muted-foreground"> · answer by {formatDateTime(d.dueBy)}</span>}
+                    <Link href="/payments#disputes" className="ml-2 text-xs font-semibold text-lime hover:underline">Open in payment checks</Link>
                   </li>
                 ))}
               </ul>
@@ -191,11 +230,11 @@ export default async function OrderPage({ params }: PageProps<'/orders/[id]'>) {
           <Card className="px-5 py-2">
             <dl className="divide-y divide-white/[0.06]">
               <Field label="Buyer">
-                <Link href={`/users/${order.buyerId}`} className="hover:text-lime">{order.buyerName}</Link>
+                {order.buyerId ? <Link href={`/users/${order.buyerId}`} className="hover:text-lime">{order.buyerName ?? 'Open account'}</Link> : (order.buyerName ?? '—')}
               </Field>
               <Field label="Email">
                 <span className="flex flex-col items-end gap-1.5">
-                  <span className="break-all">{order.buyerEmail}</span>
+                  <span className="break-all">{order.buyerEmail ?? '—'}</span>
                   <ActionDialog
                     action={changeOrderEmail}
                     fields={{ id: order.id }}
@@ -211,58 +250,51 @@ export default async function OrderPage({ params }: PageProps<'/orders/[id]'>) {
                   </ActionDialog>
                 </span>
               </Field>
-              <Field label="Bought">{formatDateTime(order.createdAt)}</Field>
-              <Field label="Paid with">{channel[order.channel]}</Field>
-              <Field label="Tickets">{formatNaira(order.subtotal)}</Field>
-              <Field label="Service fee">{formatNaira(order.fee)}</Field>
-              <Field label="Total charged">{formatNaira(order.total)}</Field>
-              <Field label="Velo commission">{formatNaira(order.commission)}</Field>
-              <Field label="Host gets">{formatNaira(order.payout)}</Field>
+              {order.createdAt && <Field label="Bought">{formatDateTime(order.createdAt)}</Field>}
+              {order.paidAt && order.paidAt !== order.createdAt && <Field label="Paid">{formatDateTime(order.paidAt)}</Field>}
+              <Field label="Paid with">{order.channel ? (channelLabels[order.channel] ?? order.channel) : order.status === 'free' ? 'Free' : '—'}</Field>
+              {order.subtotal !== undefined && <Field label="Tickets">{formatNaira(order.subtotal)}</Field>}
+              {order.fee !== undefined && <Field label="Service fee">{formatNaira(order.fee)}</Field>}
+              {order.total !== undefined && <Field label="Total charged">{formatNaira(order.total)}</Field>}
+              {order.commission !== undefined && <Field label="Velo commission">{formatNaira(order.commission)}</Field>}
+              {order.payout !== undefined && <Field label="Host gets">{formatNaira(order.payout)}</Field>}
+              {!!order.refunded && <Field label="Refunded amount">{formatNaira(order.refunded)}</Field>}
               {order.refundedAt && <Field label="Refunded">{formatDateTime(order.refundedAt)}</Field>}
-              {order.refundStatus && <Field label="Refund status"><Status value={order.refundStatus === 'processing' ? 'processing' : order.refundStatus} /></Field>}
+              {order.refundStatus && <Field label="Refund status"><Status value={order.refundStatus} /></Field>}
               {order.refundReason && <Field label="Refund reason">{order.refundReason}</Field>}
+              <Field label="Order ID"><code className="text-xs">{order.id}</code></Field>
             </dl>
           </Card>
-          {event && (
+          {order.event && (order.event.startsAt || order.event.venue) && (
             <Card className="px-5 py-2">
               <dl className="divide-y divide-white/[0.06]">
-                <Field label="Event"><Status value={event.status} /></Field>
-                <Field label="Starts">{formatDateTime(event.start)}</Field>
-                <Field label="Venue">{event.venue}</Field>
+                <Field label="Event"><Status value={order.event.status} /></Field>
+                {order.event.startsAt && <Field label="Starts">{formatDateTime(order.event.startsAt)}</Field>}
+                {order.event.venue && <Field label="Venue">{order.event.venue}</Field>}
               </dl>
             </Card>
           )}
-          <NotesCard admin={admin} notes={notes} targetType="order" targetId={order.id} />
-          <EmailsCard admin={admin} emails={emails} suppressed={suppressed} viewAllHref={`/emails?q=${encodeURIComponent(order.reference)}`} />
-          {!order.tickets.length && <Empty title="No tickets on this order" />}
+          <NotesCard admin={admin} notes={notes} targetType="order" targetId={order.id} save={addNote} />
+          {mail && <EmailsCard admin={admin} emails={mail.emails} suppressed={mail.suppressed} unblock={unblockEmail} viewAllHref={`/emails?q=${encodeURIComponent(order.reference)}`} />}
         </div>
       </div>
     </>
   );
 }
 
-function RefundFixes({ id, disabledReason }: { id: string; disabledReason?: string }) {
+function Scans({ scans, showCode }: { scans: ScanView[]; showCode?: boolean }) {
+  if (!scans.length) return null;
   return (
-    <span className="flex gap-1.5">
-      <ActionDialog
-        action={retryRefund}
-        fields={{ id, how: 'manual' }}
-        tone="outline"
-        label="Paid by transfer"
-        title="Mark as paid back by bank transfer?"
-        description="Use this after finance has sent the money to the buyer’s bank account by hand."
-        reasonPlaceholder="Transfer reference and date"
-        disabledReason={disabledReason}
-      />
-      <ActionDialog
-        action={retryRefund}
-        fields={{ id, how: 'retry' }}
-        label="Retry refund"
-        title="Send the refund to Paystack again?"
-        description="If the card issuer declines again, pay it back by bank transfer instead."
-        reason="none"
-        disabledReason={disabledReason}
-      />
-    </span>
+    <ul className="mt-3 space-y-1 rounded-lg bg-white/[0.03] px-3 py-2 text-xs">
+      {scans.map((s, i) => {
+        const [tone, label] = scanResult[s.result] ?? (['amber', s.result.replace(/_/g, ' ')] as const);
+        return (
+          <li key={`${s.at ?? ''}-${s.result}-${i}`} className="flex flex-wrap items-center gap-2">
+            <Pill tone={tone}>{label}</Pill>
+            <span className="text-muted-foreground">{[showCode && s.ticketCode, s.at && formatDateTime(s.at), s.gate, s.scannedBy].filter(Boolean).join(' · ')}</span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

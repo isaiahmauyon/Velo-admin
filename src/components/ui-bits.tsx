@@ -55,6 +55,7 @@ const statusTones: Record<string, [Tone, string]> = {
   draft: ['gray', 'Draft'],
   in_review: ['amber', 'In review'],
   published: ['green', 'Live'],
+  live: ['lime', 'Happening now'],
   suspended: ['red', 'Suspended'],
   ended: ['gray', 'Ended'],
   cancelled: ['gray', 'Cancelled'],
@@ -70,10 +71,15 @@ const statusTones: Record<string, [Tone, string]> = {
   free: ['sky', 'Free'],
   refund_requested: ['amber', 'Refund requested'],
   refunded: ['gray', 'Refunded'],
+  awaiting_payment: ['amber', 'Awaiting payment'],
+  expired: ['gray', 'Expired'],
   // tickets
   valid: ['green', 'Valid'],
   used: ['sky', 'Checked in'],
   void: ['gray', 'Void'],
+  transferred: ['gray', 'Moved to someone else'],
+  transfer_pending: ['amber', 'Transfer pending'],
+  unconfirmed: ['amber', 'Not confirmed'],
   // staff
   invited: ['amber', 'Invited'],
   disabled: ['gray', 'Disabled'],
@@ -118,28 +124,34 @@ export function Filters({
   placeholder,
   selects = [],
   hidden = {},
+  children,
 }: {
   q?: string;
-  placeholder: string;
+  /** Leave out for lists the backend can't search; only the selects show then. */
+  placeholder?: string;
   /** Params to keep when the form is submitted, e.g. the current tab. */
   hidden?: Record<string, string>;
   selects?: { name: string; value?: string; label: string; options: [string, string][] }[];
+  /** Extra inputs, shown after the selects. */
+  children?: ReactNode;
 }) {
   return (
     <form className="mb-4 flex flex-wrap gap-2" role="search">
       {Object.entries(hidden).map(([name, value]) => (
         <input key={name} type="hidden" name={name} value={value} />
       ))}
-      <label className="relative min-w-56 flex-1">
-        <span className="sr-only">Search</span>
-        <SearchNormal1 size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-        <input
-          name="q"
-          defaultValue={q}
-          placeholder={placeholder}
-          className="h-10 w-full rounded-xl border border-input bg-[#111113] pl-9 pr-3 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30"
-        />
-      </label>
+      {placeholder !== undefined && (
+        <label className="relative min-w-56 flex-1">
+          <span className="sr-only">Search</span>
+          <SearchNormal1 size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <input
+            name="q"
+            defaultValue={q}
+            placeholder={placeholder}
+            className="h-10 w-full rounded-xl border border-input bg-[#111113] pl-9 pr-3 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30"
+          />
+        </label>
+      )}
       {selects.map((s) => (
         <label key={s.name}>
           <span className="sr-only">{s.label}</span>
@@ -157,6 +169,7 @@ export function Filters({
           </select>
         </label>
       ))}
+      {children}
       <button type="submit" className="h-10 rounded-xl bg-white/[0.08] px-4 text-sm font-semibold hover:bg-white/[0.12]">
         Apply
       </button>

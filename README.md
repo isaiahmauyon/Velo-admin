@@ -19,23 +19,47 @@ The staff token the backend returns is kept in an httpOnly, `SameSite=Strict` co
 
 ## How it fits together
 
+Every screen reads and writes the Velo backend's Admin API (`/admin/v1/**`). There is no local data: if the backend is down, pages show an error and nothing changes.
+
 | Path | What it does |
 |---|---|
 | `src/proxy.ts` | Sends visitors without a session cookie (or with an expired token) to `/sign-in`, and adds `noindex` and anti-framing headers. |
 | `src/server/auth.ts` | `currentAdmin()`, `requireAdmin()` and `requirePermission()`, backed by `GET /admin/v1/auth/me`. Every page and action checks the admin itself; the proxy is only a quick first gate. |
 | `src/server/auth-actions.ts` | Two-step sign-in and sign-out server actions. |
-| `src/server/api/` | Backend client: `adminFetch()` adds the staff token, unwraps the `{ success, message, data }` envelope and throws `ApiError`; a 401 ends the session. Also the overview and attention reads. |
-| `src/server/queries.ts` | **Mock** reads, one per screen, for every page except the dashboard. |
-| `src/server/actions.ts` | Server actions for every change. Each one checks the role, requires a reason and writes to the audit log. |
-| `src/server/db.ts` + `seed.ts` | **Mock data** held in memory. It resets when the server restarts. |
-| `src/lib/permissions.ts` | The role matrix, shared by the UI and the actions. |
-| `docs/backend-integration.md` | Which backend endpoint replaces each mock read and action, and the gaps between the backend and this UI. |
+| `src/server/api/client.ts` | `adminFetch()`: adds the staff token, unwraps the `{ success, message, data }` envelope and throws `ApiError`. A 401 ends the session. |
+| `src/server/api/*.ts` | One read module per area (events, users, hosts, orders, payouts, payments, reports and posts, privacy, emails, promos, settings/staff/audit, overview). |
+| `src/server/api/mappers.ts` | Turns backend payloads into what the pages render. Many admin responses are untyped in openapi, so every field is read defensively; when a real payload differs, fix the key lists here. |
+| `src/server/api/money.ts` | The backend sends kobo; the console shows naira. |
+| `src/server/api-actions.ts` | Every change (server actions). Each checks the role first; the backend checks it again, validates the reason and writes the audit log. |
+| `src/app/api/` | Two download/redirect routes: a privacy data export (JSON file) and a host's KYC document (signed link). |
+| `src/lib/permissions.ts` | The role matrix, mirroring the backend's (guide §4.1). It only decides which buttons are enabled. |
+
+### Which endpoint each screen uses
+
+| Screen | Reads | Changes |
+|---|---|---|
+| Dashboard, sidebar badges | `GET /overview`, `GET /attention` | |
+| Events | `GET /events`, `/events/{id}`, `/events/{id}/cancel-preview` | suspend, restore, feature, review, cancel |
+| Users, Hosts | `GET /users`, `/users/{id}`, `/hosts`, `/hosts/{id}`, `/hosts/{id}/kyc-document` | suspend, reactivate, KYC decision, confirm bank change |
+| Orders | `GET /orders`, `/orders/{id}`, `/tickets/{code}` | refund, decline, resend, rename, transfer, change email |
+| Payouts, Payment checks | `GET /payouts`, `/payouts/totals`, `/payments/problems`, `/payments/webhooks`, `/disputes` | hold, release, replay, verify, manual refund, dispute response |
+| Reports | `GET /reports` | `POST /reports/{id}/close` |
+| Posts | `GET /content` | `POST /content/{id}/moderate` |
+| Privacy requests | `GET /privacy-requests`, `/privacy-requests/{id}/export` | `POST /privacy-requests/{id}/complete` |
+| Email log | `GET /emails`, `/emails/suppressed` | `DELETE /emails/suppressed/{email}` |
+| Promo codes | `GET /promos`, `GET /events?status=published` (event picker) | `POST /promos`, `PATCH /promos/{id}/status` |
+| Settings | `GET /settings` | `PATCH /settings` |
+| Staff | `GET /admins` | `POST /admins`, `PATCH /admins/{id}/role`, `PATCH /admins/{id}/status` |
+| Audit log | `GET /audit`, `GET /admins` (filter) | |
+| Staff notes | `GET /notes` | `POST /notes` |
+
+All paths are under `/admin/v1`.
 
 ## Before this goes live
 
 - [x] Staff sign-in with password and authenticator code against the backend.
-- [x] Dashboard and sidebar counts read the backend.
-- [ ] Move the other screens off the mock, following `docs/backend-integration.md`.
+- [x] Every screen reads and writes the backend.
+- [ ] Check each screen against real payloads with a staff account, and fix field names in `src/server/api/mappers.ts` where they differ.
 - [ ] Deploy on its own subdomain. Restrict it by IP or company SSO if the host allows.
 - [ ] Add a "Report" button in the Velo app so attendees can flag events (the backend's `POST /api/v1/reports` exists).
 - [ ] `SESSION_SECRET` is no longer used; remove it from the deployment's environment variables.

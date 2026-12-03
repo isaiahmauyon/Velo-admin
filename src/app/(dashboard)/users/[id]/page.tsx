@@ -2,24 +2,27 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ActionDialog } from '@/components/action-dialog';
 import { EmailsCard, NotesCard } from '@/components/staff-panels';
-import { Card, CardHeader, Empty, Field, PageHeader, Status } from '@/components/ui-bits';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Card, CardHeader, Field, PageHeader, Status } from '@/components/ui-bits';
 import { formatDate, formatNaira, timeAgo } from '@/lib/format';
 import { can } from '@/lib/permissions';
-import { reactivateUser, suspendUser } from '@/server/actions';
+import { addNote, reactivateUser, suspendUser, unblockEmail } from '@/server/api-actions';
+import { fetchEmailsTo, fetchNotes } from '@/server/api/staff-panels';
+import { fetchUser } from '@/server/api/users';
 import { requireAdmin } from '@/server/auth';
-import { getUser } from '@/server/queries';
 
 export async function generateMetadata({ params }: PageProps<'/users/[id]'>) {
-  return { title: getUser((await params).id)?.user.name ?? 'User' };
+  const data = await fetchUser((await params).id).catch(() => null);
+  return { title: data?.user.name ?? 'User' };
 }
 
 export default async function UserPage({ params }: PageProps<'/users/[id]'>) {
   const admin = await requireAdmin();
-  const data = getUser((await params).id);
+  const data = await fetchUser((await params).id);
   if (!data) notFound();
-  const { user, orders, host, reports, notes, emails, suppressed } = data;
+  const { user, host, reports } = data;
+  const [notes, mail] = await Promise.all([fetchNotes('user', user.id), fetchEmailsTo(user.email)]);
   const allowed = can(admin.role, 'users.suspend');
+  // Order history isn't part of GET /users/{id}, so this page doesn't list orders.
 
   return (
     <>
@@ -28,7 +31,16 @@ export default async function UserPage({ params }: PageProps<'/users/[id]'>) {
         title={user.name}
         description={<><Status value={user.status} /> <span className="ml-2">{user.email}</span></>}
         actions={
-          user.status === 'active' ? (
+          user.status === 'suspended' ? (
+            <ActionDialog
+              action={reactivateUser}
+              fields={{ id: user.id }}
+              label="Reactivate account"
+              title={`Reactivate ${user.name}?`}
+              description="They can sign in, buy tickets and host again."
+              disabledReason={allowed ? undefined : 'Your role can’t do this.'}
+            />
+          ) : (
             <ActionDialog
               action={suspendUser}
               fields={{ id: user.id }}
@@ -36,15 +48,6 @@ export default async function UserPage({ params }: PageProps<'/users/[id]'>) {
               label="Suspend account"
               title={`Suspend ${user.name}?`}
               description="They’re signed out everywhere and can’t buy tickets or host events. Tickets they already hold stay valid. They’re emailed your reason."
-              disabledReason={allowed ? undefined : 'Your role can’t do this.'}
-            />
-          ) : (
-            <ActionDialog
-              action={reactivateUser}
-              fields={{ id: user.id }}
-              label="Reactivate account"
-              title={`Reactivate ${user.name}?`}
-              description="They can sign in, buy tickets and host again."
               disabledReason={allowed ? undefined : 'Your role can’t do this.'}
             />
           )
@@ -58,45 +61,21 @@ export default async function UserPage({ params }: PageProps<'/users/[id]'>) {
       )}
 
       <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
-        <Card>
-          <CardHeader title={`Orders (${orders.length})`} />
-          {orders.length ? (
-            <Table>
-              <TableHeader>
-                <tr>
-                  <TableHead>Event</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Paid</TableHead>
-                </tr>
-              </TableHeader>
-              <TableBody>
-                {orders.map((o) => (
-                  <TableRow key={o.id}>
-                    <TableCell>
-                      <Link href={`/events/${o.eventId}`} className="font-medium hover:text-lime">{o.eventTitle}</Link>
-                      <span className="block text-xs text-muted-foreground">{o.reference} · {o.quantity} ticket{o.quantity > 1 ? 's' : ''} · {timeAgo(o.createdAt)}</span>
-                    </TableCell>
-                    <TableCell><Status value={o.status} /></TableCell>
-                    <TableCell className="text-right">{formatNaira(o.total)}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          ) : (
-            <Empty title="No orders yet" />
-          )}
-        </Card>
+        <div className="space-y-4">
+          <NotesCard admin={admin} notes={notes} targetType="user" targetId={user.id} save={addNote} />
+          {mail && <EmailsCard admin={admin} emails={mail.emails} suppressed={mail.suppressed} unblock={unblockEmail} viewAllHref={`/emails?q=${encodeURIComponent(user.email)}`} />}
+        </div>
 
         <div className="space-y-4">
           <Card className="px-5 py-2">
             <dl className="divide-y divide-white/[0.06]">
               <Field label="Type">{user.role === 'organizer' ? 'Organizer' : 'Attendee'}</Field>
               <Field label="Phone">{user.phone ?? '—'}</Field>
-              <Field label="City">{user.city}</Field>
-              <Field label="Joined">{formatDate(user.createdAt)}</Field>
-              <Field label="Last seen">{timeAgo(user.lastSeenAt)}</Field>
-              <Field label="Tickets bought">{user.ticketsBought}</Field>
-              <Field label="Total spent">{formatNaira(user.spent)}</Field>
+              {user.city && <Field label="City">{user.city}</Field>}
+              {user.createdAt && <Field label="Joined">{formatDate(user.createdAt)}</Field>}
+              {user.lastSeenAt && <Field label="Last seen">{timeAgo(user.lastSeenAt)}</Field>}
+              {user.ticketsBought !== undefined && <Field label="Tickets bought">{user.ticketsBought}</Field>}
+              {user.spent !== undefined && <Field label="Total spent">{formatNaira(user.spent)}</Field>}
               {host && <Field label="Hosts as"><Link href={`/hosts?q=${encodeURIComponent(host.name)}`} className="hover:text-lime">{host.name}</Link></Field>}
               <Field label="User ID"><code className="text-xs">{user.id}</code></Field>
             </dl>
@@ -107,15 +86,16 @@ export default async function UserPage({ params }: PageProps<'/users/[id]'>) {
               <ul className="divide-y divide-white/[0.06]">
                 {reports.map((r) => (
                   <li key={r.id} className="px-5 py-3 text-sm">
-                    <Status value={r.status} />
-                    <p className="mt-1.5 text-white/80">{r.detail}</p>
+                    <div className="flex items-center gap-2">
+                      <Status value={r.status} />
+                      {(r.reporterName || r.createdAt) && <span className="text-xs text-muted-foreground">{[r.reporterName, r.createdAt && timeAgo(r.createdAt)].filter(Boolean).join(' · ')}</span>}
+                    </div>
+                    {r.detail && <p className="mt-1.5 text-white/80">{r.detail}</p>}
                   </li>
                 ))}
               </ul>
             </Card>
           )}
-          <NotesCard admin={admin} notes={notes} targetType="user" targetId={user.id} />
-          <EmailsCard admin={admin} emails={emails} suppressed={suppressed} viewAllHref={`/emails?q=${encodeURIComponent(user.email)}`} />
         </div>
       </div>
     </>

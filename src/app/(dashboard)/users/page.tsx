@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { Card, Empty, Filters, PageHeader, Pagination, Pill, Status, num, pickParam, str } from '@/components/ui-bits';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { formatDate, formatNaira, timeAgo } from '@/lib/format';
-import { listUsers } from '@/server/queries';
+import { fetchUsers } from '@/server/api/users';
 
 export const metadata: Metadata = { title: 'Users' };
 
@@ -12,7 +12,10 @@ export default async function UsersPage({ searchParams }: PageProps<'/users'>) {
   const q = str(sp.q);
   const status = pickParam(sp.status, ['active', 'suspended'] as const);
   const role = pickParam(sp.role, ['attendee', 'organizer'] as const);
-  const result = listUsers({ q, status, role, page: num(sp.page) });
+  const result = await fetchUsers({ q, status, role, page: num(sp.page) });
+  // UserSummary's shape isn't published; these columns appear once the backend sends them.
+  const showLastSeen = result.items.some((u) => u.lastSeenAt);
+  const showSpent = result.items.some((u) => u.spent !== undefined);
 
   return (
     <>
@@ -34,8 +37,8 @@ export default async function UsersPage({ searchParams }: PageProps<'/users'>) {
                 <TableHead>Type</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>Joined</TableHead>
-                <TableHead>Last seen</TableHead>
-                <TableHead className="text-right">Spent</TableHead>
+                {showLastSeen && <TableHead>Last seen</TableHead>}
+                {showSpent && <TableHead className="text-right">Spent</TableHead>}
               </tr>
             </TableHeader>
             <TableBody>
@@ -47,9 +50,9 @@ export default async function UsersPage({ searchParams }: PageProps<'/users'>) {
                   </TableCell>
                   <TableCell>{u.role === 'organizer' ? <Pill tone="violet">Organizer</Pill> : <Pill tone="gray">Attendee</Pill>}</TableCell>
                   <TableCell><Status value={u.status} /></TableCell>
-                  <TableCell className="whitespace-nowrap text-muted-foreground">{formatDate(u.createdAt)}</TableCell>
-                  <TableCell className="whitespace-nowrap text-muted-foreground">{timeAgo(u.lastSeenAt)}</TableCell>
-                  <TableCell className="text-right">{formatNaira(u.spent)}</TableCell>
+                  <TableCell className="whitespace-nowrap text-muted-foreground">{u.createdAt ? formatDate(u.createdAt) : '—'}</TableCell>
+                  {showLastSeen && <TableCell className="whitespace-nowrap text-muted-foreground">{u.lastSeenAt ? timeAgo(u.lastSeenAt) : '—'}</TableCell>}
+                  {showSpent && <TableCell className="text-right">{u.spent !== undefined ? formatNaira(u.spent) : '—'}</TableCell>}
                 </TableRow>
               ))}
             </TableBody>

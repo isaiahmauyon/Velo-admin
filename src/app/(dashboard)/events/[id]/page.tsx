@@ -2,31 +2,34 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ActionDialog } from '@/components/action-dialog';
 import { Card, CardHeader, Empty, Field, PageHeader, Status, TextField } from '@/components/ui-bits';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { formatDate, formatDateTime, formatNaira, timeAgo } from '@/lib/format';
 import { can } from '@/lib/permissions';
-import { cancelEvent, restoreEvent, reviewEvent, suspendEvent, toggleFeatured } from '@/server/actions';
+import { cancelEvent, restoreEvent, reviewEvent, setEventFeatured, suspendEvent } from '@/server/api-actions';
+import { fetchCancelPreview, fetchEvent } from '@/server/api/events';
 import { requireAdmin } from '@/server/auth';
-import { cancelPreview, getEvent } from '@/server/queries';
 
 const noRole = 'Your role can’t do this.';
+const ON_SALE = ['published', 'live', 'scheduled'];
 
 export async function generateMetadata({ params }: PageProps<'/events/[id]'>) {
-  const data = getEvent((await params).id);
+  const data = await fetchEvent((await params).id).catch(() => null);
   return { title: data?.event.title ?? 'Event' };
 }
 
 export default async function EventPage({ params }: PageProps<'/events/[id]'>) {
   const admin = await requireAdmin();
-  const data = getEvent((await params).id);
+  const data = await fetchEvent((await params).id);
   if (!data) notFound();
-  const { event, host, orders, payouts, reports } = data;
+  const { event, host, orderCount, payouts, reports } = data;
   const moderate = can(admin.role, 'events.moderate');
   const feature = can(admin.role, 'events.feature');
-  const paidOrders = orders.filter((o) => o.status === 'paid' || o.status === 'refund_requested');
   const review = can(admin.role, 'events.review');
-  const cancellable = ['published', 'suspended', 'ended'].includes(event.status);
-  const preview = cancellable ? cancelPreview(event.id) : null;
+  const mayCancel = can(admin.role, 'events.cancel');
+  const onSale = ON_SALE.includes(event.status);
+  const cancellable = onSale || event.status === 'suspended' || event.status === 'ended';
+  // Cancel-preview needs events.cancel, so only ask when this admin could use it.
+  const preview = cancellable && mayCancel ? await fetchCancelPreview(event.id) : null;
+  const subtitle = [event.category, event.startsAt && formatDate(event.startsAt), [event.venue, event.city].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
 
   return (
     <>
@@ -35,7 +38,7 @@ export default async function EventPage({ params }: PageProps<'/events/[id]'>) {
         title={event.title}
         description={
           <>
-            <Status value={event.status} /> <span className="ml-2">{event.category} · {formatDate(event.start)} · {event.venue}, {event.city}</span>
+            <Status value={event.status} /> {subtitle && <span className="ml-2">{subtitle}</span>}
           </>
         }
         actions={
@@ -64,10 +67,10 @@ export default async function EventPage({ params }: PageProps<'/events/[id]'>) {
                 />
               </>
             )}
-            {(event.status === 'published' || event.featured) && (
+            {(onSale || event.featured) && (
               <ActionDialog
-                action={toggleFeatured}
-                fields={{ id: event.id }}
+                action={setEventFeatured}
+                fields={{ id: event.id, featured: String(!event.featured) }}
                 tone="outline"
                 label={event.featured ? 'Unfeature' : 'Feature on Discover'}
                 title={event.featured ? 'Remove from featured?' : 'Feature this event?'}
@@ -86,7 +89,7 @@ export default async function EventPage({ params }: PageProps<'/events/[id]'>) {
                 disabledReason={moderate ? undefined : noRole}
               />
             ) : (
-              (event.status === 'published' || event.status === 'ended') && (
+              (onSale || event.status === 'ended') && (
                 <ActionDialog
                   action={suspendEvent}
                   fields={{ id: event.id }}
@@ -98,21 +101,26 @@ export default async function EventPage({ params }: PageProps<'/events/[id]'>) {
                 />
               )
             )}
-            {preview && (
+            {cancellable && (
               <ActionDialog
                 action={cancelEvent}
-                fields={{ id: event.id }}
+                // The nonce is made per page render; see cancelEvent for how it becomes the Idempotency-Key.
+                fields={{ id: event.id, title: event.title, nonce: crypto.randomUUID() }}
                 tone="danger"
                 label="Cancel and refund all"
                 title="Cancel this event and refund everyone?"
                 description={
                   <>
-                    <span className="block">
-                      <b className="text-white">{preview.refundOrders}</b> paid orders get <b className="text-white">{formatNaira(preview.refundAmount)}</b> back (service fees aren’t returned).{' '}
-                      {preview.freeOrders > 0 && <>{preview.freeOrders} free orders are cancelled. </>}
-                      All {preview.tickets} tickets stop working and every guest is emailed.
-                    </span>
-                    {preview.clawback > 0 && (
+                    {preview ? (
+                      <span className="block">
+                        <b className="text-white">{preview.refundOrders}</b> paid orders get <b className="text-white">{formatNaira(preview.refundAmount)}</b> back (service fees aren’t returned).{' '}
+                        {!!preview.freeOrders && <>{preview.freeOrders} free orders are cancelled. </>}
+                        All {preview.tickets} tickets stop working and every guest is emailed.
+                      </span>
+                    ) : (
+                      <span className="block">Every paid order is refunded (service fees aren’t returned), every ticket stops working and every guest is emailed. The refund total couldn’t be loaded.</span>
+                    )}
+                    {!!preview?.clawback && (
                       <span className="mt-2 block text-amber">
                         The payout already went to the host, so {formatNaira(preview.clawback)} is added to what they owe Velo.
                       </span>
@@ -122,7 +130,7 @@ export default async function EventPage({ params }: PageProps<'/events/[id]'>) {
                 }
                 confirmLabel="Cancel event and refund"
                 reasonPlaceholder="Why it’s cancelled. Guests see this in their email."
-                disabledReason={can(admin.role, 'events.cancel') ? undefined : 'Only admins can cancel events.'}
+                disabledReason={mayCancel ? undefined : 'Only admins can cancel events.'}
               >
                 <TextField label={`Type “${event.title}” to confirm`} name="confirm" required autoComplete="off" />
               </ActionDialog>
@@ -133,7 +141,8 @@ export default async function EventPage({ params }: PageProps<'/events/[id]'>) {
 
       {event.status === 'in_review' && (
         <p className="mb-4 rounded-xl border border-amber/25 bg-amber/10 px-4 py-3 text-sm text-amber">
-          Waiting for review: {host?.kyc === 'verified' ? 'flagged for a manual check.' : 'the host isn’t verified yet, so their events need a look before going live.'}
+          Waiting for review
+          {host?.kyc === 'verified' ? ': flagged for a manual check.' : host?.kyc ? ': the host isn’t verified yet, so their events need a look before going live.' : '.'}
         </p>
       )}
       {event.reviewNote && event.status === 'draft' && (
@@ -156,44 +165,17 @@ export default async function EventPage({ params }: PageProps<'/events/[id]'>) {
       <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
         <div className="space-y-4">
           <Card>
-            <CardHeader title={`Orders (${orders.length})`} action={<Link href={`/orders?q=${encodeURIComponent(event.title)}`} className="text-xs font-semibold text-lime hover:underline">Open in orders</Link>} />
-            {orders.length ? (
-              <Table>
-                <TableHeader>
-                  <tr>
-                    <TableHead>Buyer</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Qty</TableHead>
-                    <TableHead className="text-right">Paid</TableHead>
-                  </tr>
-                </TableHeader>
-                <TableBody>
-                  {orders.slice(0, 8).map((o) => (
-                    <TableRow key={o.id}>
-                      <TableCell>
-                        <Link href={`/orders/${o.id}`} className="font-medium hover:text-lime">{o.buyerName}</Link>
-                        <span className="block text-xs text-muted-foreground">{o.reference} · {timeAgo(o.createdAt)}</span>
-                      </TableCell>
-                      <TableCell><Status value={o.status} /></TableCell>
-                      <TableCell className="text-right">{o.quantity}</TableCell>
-                      <TableCell className="text-right">{formatNaira(o.total)}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            ) : (
-              <Empty title="No orders yet" />
-            )}
-          </Card>
-
-          <Card>
             <CardHeader title={`Reports (${reports.length})`} />
             {reports.length ? (
               <ul className="divide-y divide-white/[0.06]">
                 {reports.map((r) => (
                   <li key={r.id} className="px-5 py-3 text-sm">
-                    <div className="flex items-center gap-2"><Status value={r.status} /><span className="text-xs text-muted-foreground">{r.reporterName} · {timeAgo(r.createdAt)}</span></div>
-                    <p className="mt-1.5 text-white/80">{r.detail}</p>
+                    <div className="flex items-center gap-2">
+                      <Status value={r.status} />
+                      <span className="text-xs text-muted-foreground">{[r.reporterName, r.createdAt && timeAgo(r.createdAt)].filter(Boolean).join(' · ')}</span>
+                    </div>
+                    {r.detail && <p className="mt-1.5 text-white/80">{r.detail}</p>}
+                    {r.resolution && <p className="mt-1 text-xs text-muted-foreground">{r.resolution}</p>}
                   </li>
                 ))}
               </ul>
@@ -206,26 +188,32 @@ export default async function EventPage({ params }: PageProps<'/events/[id]'>) {
         <div className="space-y-4">
           <Card className="px-5 py-2">
             <dl className="divide-y divide-white/[0.06]">
-              <Field label="Host">{host ? <Link href={`/hosts/${host.id}`} className="hover:text-lime">{host.name}</Link> : '—'}</Field>
-              <Field label="Host verification">{host ? <Status value={host.kyc} /> : '—'}</Field>
-              <Field label="Tickets sold">{event.sold} of {event.capacity}</Field>
-              <Field label="Ticket sales">{formatNaira(event.gross)}</Field>
-              <Field label="Velo commission">{formatNaira(paidOrders.reduce((s, o) => s + o.commission, 0))}</Field>
-              <Field label="Created">{formatDate(event.createdAt)}</Field>
+              <Field label="Host">{host?.id ? <Link href={`/hosts/${host.id}`} className="hover:text-lime">{host.name ?? 'Host'}</Link> : (host?.name ?? '—')}</Field>
+              {host?.email && <Field label="Host email">{host.email}</Field>}
+              {host?.kyc && <Field label="Host verification"><Status value={host.kyc} /></Field>}
+              {orderCount !== undefined && <Field label="Orders">{orderCount}</Field>}
+              {event.sold !== undefined && <Field label="Tickets sold">{event.capacity !== undefined ? `${event.sold} of ${event.capacity}` : event.sold}</Field>}
+              {event.gross !== undefined && <Field label="Ticket sales">{formatNaira(event.gross)}</Field>}
+              {event.commission !== undefined && <Field label="Velo commission">{formatNaira(event.commission)}</Field>}
+              {event.createdAt && <Field label="Created">{formatDate(event.createdAt)}</Field>}
               <Field label="Event ID"><code className="text-xs">{event.id}</code></Field>
             </dl>
           </Card>
           <Card>
             <CardHeader title="Payout" />
             {payouts.length ? (
-              payouts.map((p) => (
-                <dl key={p.id} className="divide-y divide-white/[0.06] px-5 py-1">
-                  <Field label="Status"><Status value={p.status} /></Field>
-                  <Field label="Amount">{formatNaira(p.amount)}</Field>
-                  <Field label={p.paidAt ? 'Paid' : 'Scheduled'}>{formatDateTime(p.paidAt ?? p.scheduledFor)}</Field>
-                  <Field label="To">{p.bankLabel}</Field>
-                </dl>
-              ))
+              payouts.map((p) => {
+                const when = p.paidAt ?? p.scheduledFor;
+                return (
+                  <dl key={p.id} className="divide-y divide-white/[0.06] px-5 py-1">
+                    <Field label="Status"><Status value={p.status} /></Field>
+                    <Field label="Amount">{formatNaira(p.amount)}</Field>
+                    {when && <Field label={p.paidAt ? 'Paid' : 'Scheduled'}>{formatDateTime(when)}</Field>}
+                    {p.bankLabel && <Field label="To">{p.bankLabel}</Field>}
+                    {(p.holdReason || p.failureReason) && <Field label={p.failureReason ? 'Failed' : 'Held'}>{p.failureReason ?? p.holdReason}</Field>}
+                  </dl>
+                );
+              })
             ) : (
               <Empty title="No payout">Free and unsold events have nothing to pay out.</Empty>
             )}

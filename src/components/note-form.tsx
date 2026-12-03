@@ -3,13 +3,16 @@
 import { startTransition, useActionState, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
-import { addNote, type ActionResult } from '@/server/actions';
+import type { ActionResult } from '@/server/action-result';
+import { addNote } from '@/server/api-actions';
 
-/** Add a staff-only note. The form clears itself after a successful save. */
-export function NoteForm({ targetType, targetId, disabledReason }: { targetType: 'user' | 'host' | 'order'; targetId: string; disabledReason?: string }) {
+type ServerAction = (prev: ActionResult | null, form: FormData) => Promise<ActionResult>;
+
+/** Add a staff-only note (POST /admin/v1/notes). The form clears itself after a successful save. */
+export function NoteForm({ targetType, targetId, disabledReason, save = addNote }: { targetType: 'user' | 'host' | 'order'; targetId: string; disabledReason?: string; save?: ServerAction }) {
   const formRef = useRef<HTMLFormElement>(null);
   const [state, action, pending] = useActionState(async (prev: ActionResult | null, data: FormData) => {
-    const result = await addNote(prev, data);
+    const result = await save(prev, data);
     if (result.ok) formRef.current?.reset(); // keep the text if saving failed
     return result;
   }, null);

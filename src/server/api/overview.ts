@@ -4,6 +4,7 @@ import { unstable_rethrow } from 'next/navigation';
 import type { AuditEntry } from '../types';
 import { adminFetch, apiRequest } from './client';
 import { fromApiMoney } from './money';
+import { list, n, obj, s, type Raw } from './raw';
 
 // Dashboard data: GET /admin/v1/overview and GET /admin/v1/attention (guide §4.2).
 
@@ -35,11 +36,6 @@ export type Overview = {
   topEvents?: { event: { id: string; title: string; hostName: string; city: string }; revenue: number; tickets: number }[];
 };
 
-type Raw = Record<string, unknown>;
-const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
-const s = (v: unknown) => (typeof v === 'string' ? v : '');
-const obj = (v: unknown): Raw => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Raw) : {});
-const list = (v: unknown): Raw[] => (Array.isArray(v) ? v.map(obj) : []);
 const DAY = 86_400_000;
 
 /** Today's date in Lagos (UTC+1), for the date pickers' max. */

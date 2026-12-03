@@ -4,15 +4,15 @@ import { ActionDialog } from '@/components/action-dialog';
 import { Card, Empty, PageHeader, Pill, Status } from '@/components/ui-bits';
 import { formatDate, hoursUntil, timeAgo } from '@/lib/format';
 import { can } from '@/lib/permissions';
-import { completePrivacyRequest } from '@/server/actions';
+import { completePrivacyRequest } from '@/server/api-actions';
+import { fetchPrivacyRequests } from '@/server/api/privacy';
 import { requireAdmin } from '@/server/auth';
-import { listPrivacy } from '@/server/queries';
 
 export const metadata: Metadata = { title: 'Privacy requests' };
 
 export default async function PrivacyPage() {
   const admin = await requireAdmin();
-  const requests = listPrivacy();
+  const requests = await fetchPrivacyRequests();
   const noRole = can(admin.role, 'privacy.handle') ? undefined : 'Only support and admins handle these.';
 
   return (
@@ -25,20 +25,29 @@ export default async function PrivacyPage() {
         {requests.length ? (
           <ul className="divide-y divide-white/[0.06]">
             {requests.map((r) => {
-              const daysLeft = Math.ceil(hoursUntil(r.dueBy) / 24);
+              const daysLeft = r.dueBy ? Math.ceil(hoursUntil(r.dueBy) / 24) : undefined;
               return (
                 <li key={r.id} className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center">
                   <div className="min-w-0 flex-1 text-sm">
                     <p className="flex flex-wrap items-center gap-2">
                       <Status value={r.status} />
                       <Pill tone={r.type === 'delete' ? 'red' : 'sky'}>{r.type === 'delete' ? 'Delete account' : 'Copy of data'}</Pill>
-                      <Link href={`/users/${r.userId}`} className="font-semibold hover:text-lime">{r.userName}</Link>
-                      <span className="text-xs text-muted-foreground">{r.email}</span>
+                      {r.userId ? (
+                        <Link href={`/users/${r.userId}`} className="font-semibold hover:text-lime">{r.userName}</Link>
+                      ) : (
+                        <span className="font-semibold">{r.userName}</span>
+                      )}
+                      {r.email && <span className="text-xs text-muted-foreground">{r.email}</span>}
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      Received {timeAgo(r.receivedAt)}
+                      {r.receivedAt ? <>Received {timeAgo(r.receivedAt)}</> : 'Received'}
                       {r.status === 'pending' ? (
-                        <span className={`ml-1 font-semibold ${daysLeft <= 5 ? 'text-[#ff8a8a]' : 'text-amber'}`}>· due {formatDate(r.dueBy)} ({daysLeft} days left)</span>
+                        r.dueBy &&
+                        daysLeft !== undefined && (
+                          <span className={`ml-1 font-semibold ${daysLeft <= 5 ? 'text-[#ff8a8a]' : 'text-amber'}`}>
+                            · due {formatDate(r.dueBy)} ({daysLeft < 0 ? `${-daysLeft} days overdue` : `${daysLeft} days left`})
+                          </span>
+                        )
                       ) : (
                         r.completedAt && <> · closed {formatDate(r.completedAt)}</>
                       )}
@@ -53,12 +62,12 @@ export default async function PrivacyPage() {
                           <a href={`/api/privacy/${r.id}/export`} className="inline-flex h-8 items-center rounded-lg border border-input px-3 text-sm font-medium hover:bg-white/[0.06]">
                             Download JSON
                           </a>
-                          <ActionDialog action={completePrivacyRequest} fields={{ id: r.id, decision: 'complete' }} label="Mark as sent" title="Mark the export as sent?" description={`Send the file to ${r.email} from the privacy inbox first, then close the request here.`} reason="none" disabledReason={noRole} />
+                          <ActionDialog action={completePrivacyRequest} fields={{ id: r.id, decision: 'complete', type: 'export', email: r.email ?? '' }} label="Mark as sent" title="Mark the export as sent?" description={`Send the file to ${r.email ?? 'them'} from the privacy inbox first, then close the request here.`} reason="none" disabledReason={noRole} />
                         </>
                       ) : (
                         <ActionDialog
                           action={completePrivacyRequest}
-                          fields={{ id: r.id, decision: 'complete' }}
+                          fields={{ id: r.id, decision: 'complete', type: 'delete' }}
                           tone="danger"
                           label="Delete account"
                           title={`Delete ${r.userName}’s account?`}

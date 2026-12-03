@@ -4,7 +4,7 @@ import { startTransition, useActionState, useEffect, useState, type ReactNode } 
 import { Dialog } from 'radix-ui';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
-import type { ActionResult } from '@/server/actions';
+import type { ActionResult } from '@/server/action-result';
 import { cn } from '@/lib/utils';
 
 type ServerAction = (prev: ActionResult | null, form: FormData) => Promise<ActionResult>;

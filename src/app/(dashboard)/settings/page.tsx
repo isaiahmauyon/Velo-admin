@@ -2,15 +2,15 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Card, CardHeader, PageHeader } from '@/components/ui-bits';
 import { can } from '@/lib/permissions';
+import { fetchSettings } from '@/server/api/platform';
 import { requireAdmin } from '@/server/auth';
-import { getSettings } from '@/server/queries';
 import { SettingsForm } from './settings-form';
 
 export const metadata: Metadata = { title: 'Settings' };
 
 export default async function SettingsPage() {
   const admin = await requireAdmin();
-  const settings = getSettings();
+  const settings = await fetchSettings();
   const canEdit = can(admin.role, 'settings.edit');
 
   return (

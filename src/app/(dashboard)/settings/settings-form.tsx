@@ -3,10 +3,10 @@
 import { useActionState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { updateSettings } from '@/server/actions';
-import type { PlatformSettings } from '@/server/types';
+import { updateSettings } from '@/server/api-actions';
+import type { SettingsView } from '@/server/api/mappers';
 
-export function SettingsForm({ settings, canEdit }: { settings: PlatformSettings; canEdit: boolean }) {
+export function SettingsForm({ settings, canEdit }: { settings: SettingsView; canEdit: boolean }) {
   const [state, action, pending] = useActionState(updateSettings, null);
   return (
     <form action={action} className="space-y-5 p-5">
@@ -14,8 +14,8 @@ export function SettingsForm({ settings, canEdit }: { settings: PlatformSettings
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="block">
             <span className="mb-1.5 block text-xs font-semibold">Velo commission (%)</span>
-            <Input name="commissionPercent" type="number" step="0.1" min={0} max={20} defaultValue={settings.commissionPercent} className="h-10 rounded-xl" />
-            <span className="mt-1 block text-xs text-muted-foreground">Taken from the host’s share of each paid ticket.</span>
+            <Input name="commissionPercent" type="number" step="1" min={0} max={20} defaultValue={settings.commissionPercent} className="h-10 rounded-xl" />
+            <span className="mt-1 block text-xs text-muted-foreground">Whole percent, 0 to 20. Taken from the host’s share of each paid ticket.</span>
           </label>
           <label className="block">
             <span className="mb-1.5 block text-xs font-semibold">Payout delay (days)</span>

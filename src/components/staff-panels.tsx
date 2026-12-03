@@ -4,8 +4,12 @@ import { NoteForm } from '@/components/note-form';
 import { Card, CardHeader, Empty, Status } from '@/components/ui-bits';
 import { formatDateTime, initials, timeAgo } from '@/lib/format';
 import { can } from '@/lib/permissions';
-import { unblockEmail } from '@/server/actions';
+import type { ActionResult } from '@/server/action-result';
+import { unblockEmail as unblockBackendEmail } from '@/server/api-actions';
 import type { Admin, EmailLog, Note, SuppressedAddress } from '@/server/types';
+
+// Both cards default to the backend actions in `@/server/api-actions`.
+type ServerAction = (prev: ActionResult | null, form: FormData) => Promise<ActionResult>;
 
 export const emailKindLabels: Record<EmailLog['kind'], string> = {
   tickets: 'Tickets',
@@ -20,7 +24,7 @@ export const emailKindLabels: Record<EmailLog['kind'], string> = {
 };
 
 /** Staff-only notes on a user, host or order. */
-export function NotesCard({ admin, notes, targetType, targetId }: { admin: Admin; notes: Note[]; targetType: 'user' | 'host' | 'order'; targetId: string }) {
+export function NotesCard({ admin, notes, targetType, targetId, save }: { admin: Admin; notes: Note[]; targetType: 'user' | 'host' | 'order'; targetId: string; save?: ServerAction }) {
   return (
     <Card>
       <CardHeader title={`Staff notes${notes.length ? ` (${notes.length})` : ''}`} />
@@ -41,13 +45,25 @@ export function NotesCard({ admin, notes, targetType, targetId }: { admin: Admin
       ) : (
         <p className="px-5 pb-1 pt-0 text-xs text-muted-foreground">No notes yet. Leave one after every call or email so the next person has the story.</p>
       )}
-      <NoteForm targetType={targetType} targetId={targetId} disabledReason={can(admin.role, 'notes.write') ? undefined : 'Your role can’t add notes.'} />
+      <NoteForm targetType={targetType} targetId={targetId} save={save} disabledReason={can(admin.role, 'notes.write') ? undefined : 'Your role can’t add notes.'} />
     </Card>
   );
 }
 
 /** Emails Velo sent to this person or about this order, with delivery status. */
-export function EmailsCard({ admin, emails, suppressed, viewAllHref }: { admin: Admin; emails: EmailLog[]; suppressed: SuppressedAddress | null; viewAllHref: string }) {
+export function EmailsCard({
+  admin,
+  emails,
+  suppressed,
+  viewAllHref,
+  unblock = unblockBackendEmail,
+}: {
+  admin: Admin;
+  emails: EmailLog[];
+  suppressed: SuppressedAddress | null;
+  viewAllHref: string;
+  unblock?: ServerAction;
+}) {
   return (
     <Card>
       <CardHeader title="Emails sent" action={<Link href={viewAllHref} className="text-xs font-semibold text-lime hover:underline">Email log</Link>} />
@@ -57,7 +73,7 @@ export function EmailsCard({ admin, emails, suppressed, viewAllHref }: { admin: 
             <b>{suppressed.email}</b> is blocked after {suppressed.reason === 'bounced' ? 'a bounce' : 'a spam complaint'}. Nothing reaches them until it’s fixed.
           </span>
           <ActionDialog
-            action={unblockEmail}
+            action={unblock}
             fields={{ email: suppressed.email }}
             tone="outline"
             label="Unblock"
@@ -68,7 +84,7 @@ export function EmailsCard({ admin, emails, suppressed, viewAllHref }: { admin: 
                 : 'Only if they asked to get Velo emails again. Sending to people who complained hurts delivery for everyone.'
             }
             reasonPlaceholder="e.g. Buyer confirmed on the phone their inbox is fixed"
-            disabledReason={can(admin.role, 'emails.manage') ? undefined : 'Your role can’t unblock addresses.'}
+            disabledReason={can(admin.role, 'emails.manage') ? undefined : 'Only finance and admins can unblock addresses.'}
           />
         </div>
       )}
@@ -81,7 +97,7 @@ export function EmailsCard({ admin, emails, suppressed, viewAllHref }: { admin: 
                 <Status value={`email_${e.status}`} />
               </p>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                {emailKindLabels[e.kind]} · {e.to} · {formatDateTime(e.sentAt)}
+                {emailKindLabels[e.kind] ?? e.kind} · {e.to} · {formatDateTime(e.sentAt)}
               </p>
               {e.bounceReason && <p className="mt-0.5 text-xs text-[#ff8a8a]">{e.bounceReason}</p>}
             </li>

@@ -5,20 +5,21 @@ import { Card, Empty, PageHeader, SelectField, Status, TextField } from '@/compo
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { formatCount, formatDate, formatNaira, hoursUntil } from '@/lib/format';
 import { can } from '@/lib/permissions';
-import { createPromo, setPromoStatus } from '@/server/actions';
+import { createPromo, setPromoStatus } from '@/server/api-actions';
+import type { PromoView } from '@/server/api/mappers';
+import { fetchPromoEventOptions, fetchPromos } from '@/server/api/promos';
 import { requireAdmin } from '@/server/auth';
-import { listPromos } from '@/server/queries';
-import type { PromoCode } from '@/server/types';
 
 export const metadata: Metadata = { title: 'Promo codes' };
 
-const offLabel = (p: PromoCode) =>
+const offLabel = (p: PromoView) =>
   p.kind === 'percent' ? `${p.value}% off${p.maxDiscount ? `, up to ${formatNaira(p.maxDiscount)}` : ''}` : `${formatNaira(p.value)} off`;
 
 export default async function PromosPage() {
   const admin = await requireAdmin();
-  const { items, totals, eventOptions } = listPromos();
   const noRole = can(admin.role, 'promos.manage') ? undefined : 'Only finance and admins manage promo codes.';
+  const [{ items, totals }, eventOptions] = await Promise.all([fetchPromos(), noRole ? Promise.resolve<[string, string][]>([]) : fetchPromoEventOptions()]);
+  const eventTitles = new Map(eventOptions);
 
   return (
     <>
@@ -92,7 +93,13 @@ export default async function PromosPage() {
                       {p.note && <span className="block max-w-56 truncate text-xs text-muted-foreground" title={p.note}>{p.note}</span>}
                     </TableCell>
                     <TableCell className="text-sm">
-                      {p.eventId ? <Link href={`/events/${p.eventId}`} className="hover:text-lime">{p.eventTitle}</Link> : <span className="text-muted-foreground">Every paid event</span>}
+                      {p.eventId ? (
+                        <Link href={`/events/${p.eventId}`} className="hover:text-lime">
+                          {p.eventTitle ?? eventTitles.get(p.eventId) ?? 'One event'}
+                        </Link>
+                      ) : (
+                        <span className="text-muted-foreground">Every paid event</span>
+                      )}
                       {p.expiresAt && <span className="block text-xs text-muted-foreground">{expired ? 'Expired' : 'Ends'} {formatDate(p.expiresAt)}</span>}
                     </TableCell>
                     <TableCell className="whitespace-nowrap">
@@ -108,7 +115,7 @@ export default async function PromosPage() {
                           {p.status === 'active' ? (
                             <ActionDialog
                               action={setPromoStatus}
-                              fields={{ id: p.id, status: 'paused' }}
+                              fields={{ id: p.id, code: p.code, status: 'paused' }}
                               tone="outline"
                               label="Pause"
                               title={`Pause ${p.code}?`}
@@ -119,7 +126,7 @@ export default async function PromosPage() {
                           ) : (
                             <ActionDialog
                               action={setPromoStatus}
-                              fields={{ id: p.id, status: 'active' }}
+                              fields={{ id: p.id, code: p.code, status: 'active' }}
                               label="Turn on"
                               title={`Turn ${p.code} back on?`}
                               description="Buyers can use it again straight away."
@@ -129,7 +136,7 @@ export default async function PromosPage() {
                           )}
                           <ActionDialog
                             action={setPromoStatus}
-                            fields={{ id: p.id, status: 'ended' }}
+                            fields={{ id: p.id, code: p.code, status: 'ended' }}
                             tone="danger"
                             label="End"
                             title={`End ${p.code} for good?`}

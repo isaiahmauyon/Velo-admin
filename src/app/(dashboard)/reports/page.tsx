@@ -4,13 +4,18 @@ import { ActionDialog } from '@/components/action-dialog';
 import { Card, Empty, PageHeader, Pagination, Pill, Status, num, pickParam } from '@/components/ui-bits';
 import { timeAgo } from '@/lib/format';
 import { can } from '@/lib/permissions';
-import { closeReport } from '@/server/actions';
+import { closeReport } from '@/server/api-actions';
+import { fetchReports } from '@/server/api/reports';
 import { requireAdmin } from '@/server/auth';
-import { listReports } from '@/server/queries';
 
 export const metadata: Metadata = { title: 'Reports' };
 
-const reasons = { scam: 'Scam or fraud', inappropriate: 'Inappropriate', spam: 'Spam', wrong_info: 'Wrong info', other: 'Other' } as const;
+const reasons: Record<string, string> = { scam: 'Scam or fraud', fraud: 'Scam or fraud', inappropriate: 'Inappropriate', spam: 'Spam', wrong_info: 'Wrong info', other: 'Other' };
+const reasonLabel = (r?: string) => (r ? (reasons[r] ?? r.charAt(0).toUpperCase() + r.slice(1).replace(/_/g, ' ')) : 'Other');
+
+/** Where to look at the reported thing. Hosts are reported by their host id (assumed; the guide doesn't say). */
+const targetHref = (type?: string, id?: string) => (!id ? undefined : type === 'event' ? `/events/${id}` : type === 'host' ? `/hosts/${id}` : type === 'user' ? `/users/${id}` : undefined);
+const targetNoun = (type?: string) => (type === 'event' || type === 'host' || type === 'user' ? type : 'item');
 const tabs = [
   [undefined, 'All'],
   ['open', 'Open'],
@@ -22,7 +27,7 @@ export default async function ReportsPage({ searchParams }: PageProps<'/reports'
   const admin = await requireAdmin();
   const sp = await searchParams;
   const status = pickParam(sp.status, ['open', 'resolved', 'dismissed'] as const);
-  const result = listReports({ status, page: num(sp.page) });
+  const result = await fetchReports({ status, page: num(sp.page) });
   const noRole = can(admin.role, 'reports.resolve') ? undefined : 'Your role can’t do this.';
 
   return (
@@ -43,26 +48,35 @@ export default async function ReportsPage({ searchParams }: PageProps<'/reports'
       <Card>
         {result.items.length ? (
           <ul className="divide-y divide-white/[0.06]">
-            {result.items.map((r) => (
+            {result.items.map((r) => {
+              const href = targetHref(r.targetType, r.targetId);
+              const label = r.targetLabel ?? `Open the ${targetNoun(r.targetType)}`;
+              return (
               <li key={r.id} className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-start">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <Status value={r.status} />
-                    <Pill tone={r.reason === 'scam' ? 'red' : 'gray'}>{reasons[r.reason]}</Pill>
+                    <Pill tone={r.reason === 'scam' || r.reason === 'fraud' ? 'red' : 'gray'}>{reasonLabel(r.reason)}</Pill>
                     <span className="text-xs text-muted-foreground">
-                      {r.targetType} ·{' '}
-                      <Link href={`/${r.targetType === 'event' ? 'events' : 'users'}/${r.targetId}`} className="font-semibold text-white hover:text-lime">
-                        {r.targetLabel}
-                      </Link>
+                      {targetNoun(r.targetType)} ·{' '}
+                      {href ? (
+                        <Link href={href} className="font-semibold text-white hover:text-lime">
+                          {label}
+                        </Link>
+                      ) : (
+                        <span className="font-semibold text-white">{r.targetLabel ?? 'Unknown'}</span>
+                      )}
                     </span>
                   </div>
-                  <p className="mt-2 text-sm text-white/85">“{r.detail}”</p>
+                  {r.detail && <p className="mt-2 text-sm text-white/85">“{r.detail}”</p>}
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Reported by {r.reporterName} · {timeAgo(r.createdAt)}
+                    Reported by {r.reporterName ?? 'someone'}
+                    {r.createdAt && <> · {timeAgo(r.createdAt)}</>}
                   </p>
                   {r.resolution && (
                     <p className="mt-2 text-xs text-muted-foreground">
-                      <span className="font-semibold text-white/70">{r.resolvedBy}:</span> {r.resolution}
+                      {r.resolvedBy && <span className="font-semibold text-white/70">{r.resolvedBy}: </span>}
+                      {r.resolution}
                     </p>
                   )}
                 </div>
@@ -83,14 +97,15 @@ export default async function ReportsPage({ searchParams }: PageProps<'/reports'
                       fields={{ id: r.id, decision: 'resolved' }}
                       label="Resolve"
                       title="Mark as resolved?"
-                      description={<>Do the actual fix first (suspend the {r.targetType}, refund, contact the host), then note what you did here.</>}
+                      description={<>Do the actual fix first (suspend the {targetNoun(r.targetType)}, refund, contact the host), then note what you did here.</>}
                       reasonPlaceholder="What you did about it"
                       disabledReason={noRole}
                     />
                   </div>
                 )}
               </li>
-            ))}
+              );
+            })}
           </ul>
         ) : (
           <Empty title={status === 'open' ? 'No open reports' : 'No reports'}>{status === 'open' ? 'Everything flagged has been handled.' : undefined}</Empty>

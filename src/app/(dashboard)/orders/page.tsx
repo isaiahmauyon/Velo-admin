@@ -1,25 +1,33 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ActionDialog } from '@/components/action-dialog';
+import { RefundSummary, channelLabels } from '@/components/order-bits';
 import { Card, Empty, Filters, PageHeader, Pagination, Status, num, pickParam, str } from '@/components/ui-bits';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { formatDateTime, formatNaira } from '@/lib/format';
 import { can } from '@/lib/permissions';
-import { declineRefund, refundOrder } from '@/server/actions';
+import { declineRefund, refundOrder } from '@/server/api-actions';
+import type { OrderView } from '@/server/api/mappers';
+import { fetchOrders, fetchTicket, looksLikeTicketCode } from '@/server/api/orders';
+import type { AdminPage } from '@/server/api/raw';
 import { requireAdmin } from '@/server/auth';
-import { listOrders } from '@/server/queries';
 
 export const metadata: Metadata = { title: 'Orders' };
-
-const channel = { card: 'Card', bank_transfer: 'Transfer', ussd: 'USSD', free: '—' } as const;
 
 export default async function OrdersPage({ searchParams }: PageProps<'/orders'>) {
   const admin = await requireAdmin();
   const sp = await searchParams;
   const q = str(sp.q);
   const status = pickParam(sp.status, ['paid', 'free', 'refund_requested', 'refunded'] as const);
-  const result = listOrders({ q, status, page: num(sp.page) });
+  const page = num(sp.page);
+  // Something shaped like a ticket code also goes to GET /tickets/{code}. If it isn't a ticket,
+  // the normal search (run alongside) is what shows.
+  const tryTicket = looksLikeTicketCode(q) && !status && page <= 1;
+  const [ticket, found] = await Promise.all([tryTicket ? fetchTicket(q) : null, fetchOrders({ q, status, page })]);
+  const result: AdminPage<OrderView> = ticket?.kind === 'order' ? { items: [ticket.detail.order], total: 1, page: 1, pages: 1 } : found;
   const noRole = can(admin.role, 'orders.refund') ? undefined : 'Only finance and admins can refund.';
+  // OrderSummary's shape isn't published; the Velo column appears once the backend sends commission.
+  const showCommission = result.items.some((o) => o.commission !== undefined);
 
   return (
     <>
@@ -29,6 +37,22 @@ export default async function OrdersPage({ searchParams }: PageProps<'/orders'>)
         placeholder="Search by reference, ticket code, buyer or event"
         selects={[{ name: 'status', value: status, label: 'Status', options: [['refund_requested', 'Refund requested'], ['paid', 'Paid'], ['free', 'Free'], ['refunded', 'Refunded']] }]}
       />
+      {ticket?.kind === 'order' && (
+        <p className="mb-4 rounded-xl border border-lime/25 bg-lime/[0.06] px-4 py-3 text-sm">
+          Ticket <code className="font-semibold">{ticket.code.toUpperCase()}</code> is on this order.
+        </p>
+      )}
+      {ticket?.kind === 'ticket' && (
+        <p className="mb-4 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3 text-sm">
+          Ticket <code className="font-semibold">{ticket.code.toUpperCase()}</code> is a free or RSVP ticket, so there’s no order.
+          {ticket.eventId && (
+            <>
+              {' '}
+              <Link href={`/events/${ticket.eventId}`} className="font-semibold text-lime hover:underline">Open the event</Link>
+            </>
+          )}
+        </p>
+      )}
       <Card>
         {result.items.length ? (
           <Table>
@@ -38,7 +62,7 @@ export default async function OrdersPage({ searchParams }: PageProps<'/orders'>)
                 <TableHead>Buyer</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead className="text-right">Total</TableHead>
-                <TableHead className="text-right">Velo</TableHead>
+                {showCommission && <TableHead className="text-right">Velo</TableHead>}
                 <TableHead className="text-right">Actions</TableHead>
               </tr>
             </TableHeader>
@@ -47,19 +71,30 @@ export default async function OrdersPage({ searchParams }: PageProps<'/orders'>)
                 <TableRow key={o.id}>
                   <TableCell>
                     <Link href={`/orders/${o.id}`} className="font-mono text-xs font-semibold hover:text-lime">{o.reference}</Link>
-                    <Link href={`/events/${o.eventId}`} className="block max-w-56 truncate text-xs text-muted-foreground hover:text-lime">{o.eventTitle}</Link>
-                    <span className="block text-xs text-muted-foreground">{formatDateTime(o.createdAt)} · {o.quantity}× · {channel[o.channel]}</span>
+                    {o.eventTitle &&
+                      (o.eventId ? (
+                        <Link href={`/events/${o.eventId}`} className="block max-w-56 truncate text-xs text-muted-foreground hover:text-lime">{o.eventTitle}</Link>
+                      ) : (
+                        <span className="block max-w-56 truncate text-xs text-muted-foreground">{o.eventTitle}</span>
+                      ))}
+                    <span className="block text-xs text-muted-foreground">
+                      {[o.createdAt && formatDateTime(o.createdAt), o.quantity !== undefined && `${o.quantity}×`, o.channel && (channelLabels[o.channel] ?? o.channel)].filter(Boolean).join(' · ')}
+                    </span>
                   </TableCell>
                   <TableCell>
-                    <Link href={`/users/${o.buyerId}`} className="font-medium hover:text-lime">{o.buyerName}</Link>
-                    <span className="block text-xs text-muted-foreground">{o.buyerEmail}</span>
+                    {o.buyerId ? (
+                      <Link href={`/users/${o.buyerId}`} className="font-medium hover:text-lime">{o.buyerName ?? o.buyerEmail ?? 'Buyer'}</Link>
+                    ) : (
+                      <span className="font-medium">{o.buyerName ?? '—'}</span>
+                    )}
+                    {o.buyerEmail && <span className="block text-xs text-muted-foreground">{o.buyerEmail}</span>}
                   </TableCell>
                   <TableCell>
                     <Status value={o.status} />
                     {o.refundReason && <span className="mt-1 block max-w-48 text-xs text-muted-foreground">“{o.refundReason}”</span>}
                   </TableCell>
-                  <TableCell className="text-right">{formatNaira(o.total)}</TableCell>
-                  <TableCell className="text-right text-muted-foreground">{formatNaira(o.commission)}</TableCell>
+                  <TableCell className="text-right">{o.total !== undefined ? formatNaira(o.total) : '—'}</TableCell>
+                  {showCommission && <TableCell className="text-right text-muted-foreground">{o.commission !== undefined ? formatNaira(o.commission) : '—'}</TableCell>}
                   <TableCell className="text-right">
                     {(o.status === 'paid' || o.status === 'refund_requested') && (
                       <span className="inline-flex gap-1.5">
@@ -77,15 +112,12 @@ export default async function OrdersPage({ searchParams }: PageProps<'/orders'>)
                         )}
                         <ActionDialog
                           action={refundOrder}
-                          fields={{ id: o.id }}
+                          // The nonce is made per render and becomes the Idempotency-Key (see api-actions).
+                          fields={{ id: o.id, nonce: crypto.randomUUID() }}
                           tone={o.status === 'refund_requested' ? 'default' : 'outline'}
                           label="Refund"
                           title={`Refund ${o.reference}?`}
-                          description={
-                            <>
-                              <b className="text-white">{formatNaira(o.subtotal)}</b> goes back to {o.buyerName} (the {formatNaira(o.fee)} service fee isn’t returned). Their {o.quantity} ticket{o.quantity > 1 ? 's stop' : ' stops'} working, and the host’s payout drops by {formatNaira(o.payout)}. This can’t be undone.
-                            </>
-                          }
+                          description={<RefundSummary order={o} />}
                           confirmLabel="Refund"
                           disabledReason={noRole}
                         />

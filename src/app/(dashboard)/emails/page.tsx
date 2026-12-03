@@ -6,9 +6,9 @@ import { Card, CardHeader, Empty, Filters, PageHeader, Pagination, Status, num, 
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { formatDateTime, timeAgo } from '@/lib/format';
 import { can } from '@/lib/permissions';
-import { unblockEmail } from '@/server/actions';
+import { unblockEmail } from '@/server/api-actions';
+import { fetchEmails, fetchSuppressed } from '@/server/api/emails';
 import { requireAdmin } from '@/server/auth';
-import { listEmails } from '@/server/queries';
 import type { EmailLog } from '@/server/types';
 
 export const metadata: Metadata = { title: 'Email log' };
@@ -22,8 +22,8 @@ export default async function EmailsPage({ searchParams }: PageProps<'/emails'>)
   const q = str(sp.q);
   const status = pickParam(sp.status, statuses);
   const kind = pickParam(sp.kind, kinds);
-  const result = listEmails({ q, status, kind, page: num(sp.page) });
-  const noRole = can(admin.role, 'emails.manage') ? undefined : 'Your role can’t unblock addresses.';
+  const [result, suppressed] = await Promise.all([fetchEmails({ q, status, kind, page: num(sp.page) }), fetchSuppressed()]);
+  const noRole = can(admin.role, 'emails.manage') ? undefined : 'Only finance and admins can unblock addresses.';
 
   return (
     <>
@@ -32,11 +32,11 @@ export default async function EmailsPage({ searchParams }: PageProps<'/emails'>)
         description="Every email Velo sent and what the email provider said happened to it. Start here when someone says “I never got my tickets”."
       />
 
-      {result.suppressed.length > 0 && (
+      {suppressed.length > 0 && (
         <Card className="mb-4">
-          <CardHeader title={`Blocked addresses (${result.suppressed.length})`} action={<span className="text-xs text-muted-foreground">The provider won’t send to these</span>} />
+          <CardHeader title={`Blocked addresses (${suppressed.length})`} action={<span className="text-xs text-muted-foreground">The provider won’t send to these</span>} />
           <ul className="divide-y divide-white/[0.06]">
-            {result.suppressed.map((x) => (
+            {suppressed.map((x) => (
               <li key={x.email} className="flex flex-wrap items-center gap-3 px-5 py-3 text-sm">
                 <span className="min-w-0 flex-1">
                   <Link href={`/emails?q=${encodeURIComponent(x.email)}`} className="font-medium hover:text-lime">{x.email}</Link>
@@ -89,17 +89,21 @@ export default async function EmailsPage({ searchParams }: PageProps<'/emails'>)
                   <TableCell>
                     <span className="block max-w-md truncate font-medium">{e.subject}</span>
                     <span className="block text-xs text-muted-foreground">
-                      {emailKindLabels[e.kind]}
-                      {e.orderId && e.reference && (
+                      {emailKindLabels[e.kind] ?? e.kind.replace(/_/g, ' ')}
+                      {e.reference && (
                         <>
                           {' · '}
-                          <Link href={`/orders/${e.orderId}`} className="font-mono hover:text-lime">{e.reference}</Link>
+                          <Link href={e.orderId ? `/orders/${e.orderId}` : `/orders?q=${encodeURIComponent(e.reference)}`} className="font-mono hover:text-lime">
+                            {e.reference}
+                          </Link>
                         </>
                       )}
                     </span>
                   </TableCell>
                   <TableCell>
-                    {e.userId ? <Link href={`/users/${e.userId}`} className="hover:text-lime">{e.to}</Link> : e.to}
+                    <Link href={e.userId ? `/users/${e.userId}` : `/users?q=${encodeURIComponent(e.to)}`} className="hover:text-lime">
+                      {e.to}
+                    </Link>
                   </TableCell>
                   <TableCell className="whitespace-nowrap text-muted-foreground">{formatDateTime(e.sentAt)}</TableCell>
                   <TableCell>

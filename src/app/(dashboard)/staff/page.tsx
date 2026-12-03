@@ -4,9 +4,9 @@ import { Card, CardHeader, PageHeader, Pill, SelectField, Status, TextField } fr
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { formatDate, initials, timeAgo } from '@/lib/format';
 import { can, roleLabels } from '@/lib/permissions';
-import { changeAdminRole, inviteAdmin, setAdminStatus } from '@/server/actions';
+import { changeAdminRole, inviteAdmin, setAdminStatus } from '@/server/api-actions';
+import { fetchStaff } from '@/server/api/platform';
 import { requireAdmin } from '@/server/auth';
-import { listAdmins } from '@/server/queries';
 import type { AdminRole } from '@/server/types';
 
 export const metadata: Metadata = { title: 'Staff' };
@@ -15,8 +15,11 @@ const roleOptions = (Object.keys(roleLabels) as AdminRole[]).map((r) => [r, role
 
 export default async function StaffPage() {
   const admin = await requireAdmin();
-  const admins = listAdmins();
+  const admins = await fetchStaff();
   const noRole = can(admin.role, 'staff.manage') ? undefined : 'Only admins can manage staff.';
+  // A UI hint only: the backend refuses to demote or disable the last active admin either way.
+  const activeOwners = admins.filter((a) => a.role === 'owner' && a.status === 'active').length;
+  const lastOwner = (a: (typeof admins)[number]) => a.role === 'owner' && a.status === 'active' && activeOwners <= 1;
 
   return (
     <>
@@ -30,7 +33,7 @@ export default async function StaffPage() {
             size="default"
             label="Invite staff"
             title="Invite someone to the console"
-            description="They get an email to set a password and turn on two-step sign-in. The invite expires in 72 hours."
+            description="They get an email to set a password and turn on two-step sign-in. The invite expires after a few days."
             reason="none"
             disabledReason={noRole}
           >
@@ -81,12 +84,12 @@ export default async function StaffPage() {
                     {a.status !== 'disabled' && (
                       <ActionDialog
                         action={changeAdminRole}
-                        fields={{ id: a.id }}
+                        fields={{ id: a.id, name: a.name }}
                         tone="outline"
                         label="Change role"
                         title={`Change ${a.name}’s role`}
                         description="Their access changes on their next click. There must always be at least one admin."
-                        disabledReason={noRole}
+                        disabledReason={noRole ?? (lastOwner(a) ? 'They’re the only admin. Make someone else an admin first.' : undefined)}
                       >
                         <SelectField label="New role" name="role" defaultValue={a.role} options={roleOptions} />
                       </ActionDialog>
@@ -94,7 +97,7 @@ export default async function StaffPage() {
                     {a.status === 'disabled' ? (
                       <ActionDialog
                         action={setAdminStatus}
-                        fields={{ id: a.id, status: 'active' }}
+                        fields={{ id: a.id, name: a.name, status: 'active' }}
                         label="Re-enable"
                         title={`Let ${a.name} sign in again?`}
                         description="They keep the role they had."
@@ -103,12 +106,12 @@ export default async function StaffPage() {
                     ) : (
                       <ActionDialog
                         action={setAdminStatus}
-                        fields={{ id: a.id, status: 'disabled' }}
+                        fields={{ id: a.id, name: a.name, status: 'disabled' }}
                         tone="danger"
                         label="Disable"
                         title={`Disable ${a.name}?`}
                         description="They’re signed out everywhere and can’t sign in. Their audit history stays."
-                        disabledReason={noRole ?? (a.id === admin.id ? 'You can’t disable yourself.' : undefined)}
+                        disabledReason={noRole ?? (a.id === admin.id ? 'You can’t disable yourself.' : lastOwner(a) ? 'There has to be at least one active admin.' : undefined)}
                       />
                     )}
                   </span>

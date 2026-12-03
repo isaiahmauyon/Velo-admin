@@ -1,36 +1,38 @@
+import { unstable_rethrow } from 'next/navigation';
 import { can } from '@/lib/permissions';
+import { ApiError, errorMessage } from '@/server/api/errors';
+import { fetchPrivacyExport } from '@/server/api/privacy';
+import { isUuid, obj, pickStr } from '@/server/api/raw';
 import { currentAdmin } from '@/server/auth';
-import { db } from '@/server/db';
-import { exportUserData } from '@/server/queries';
 
-/** Downloads everything Velo holds about the person behind a privacy request. */
+const text = (body: string, status: number) => new Response(body, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+
+/**
+ * Downloads everything Velo holds about the person behind a privacy request, as a JSON file.
+ * The backend (`GET /admin/v1/privacy-requests/{id}/export`) builds the data and writes the audit
+ * entry; this only turns its reply into a download.
+ */
 export async function GET(_request: Request, ctx: RouteContext<'/api/privacy/[id]/export'>) {
   const admin = await currentAdmin();
-  if (!admin) return new Response('Sign in first.', { status: 401 });
-  if (!can(admin.role, 'privacy.handle')) return new Response('Your role can’t export personal data.', { status: 403 });
+  if (!admin) return text('Sign in first.', 401);
+  if (!can(admin.role, 'privacy.handle')) return text('Your role can’t export personal data.', 403);
 
   const { id } = await ctx.params;
-  const request = db().privacyRequests.find((r) => r.id === id);
-  if (!request || request.type !== 'export') return new Response('No export request with that ID.', { status: 404 });
-  const data = exportUserData(request.userId);
-  if (!data) return new Response('That account no longer exists.', { status: 404 });
-
-  db().audit.unshift({
-    id: `aud_${crypto.randomUUID().slice(0, 8)}`,
-    at: new Date().toISOString(),
-    adminId: admin.id,
-    adminName: admin.name,
-    action: 'Downloaded data export',
-    targetType: 'privacy',
-    targetId: request.id,
-    targetLabel: request.userName,
-  });
-
-  return new Response(JSON.stringify(data, null, 2), {
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Content-Disposition': `attachment; filename="velo-data-${request.userId}.json"`,
-      'Cache-Control': 'no-store',
-    },
-  });
+  if (!isUuid(id)) return text('No export request with that ID.', 404);
+  try {
+    const data = await fetchPrivacyExport(id);
+    const userId = pickStr(obj(obj(data).user), 'id');
+    const name = (userId ?? id).replace(/[^\w-]/g, '');
+    return new Response(JSON.stringify({ exportedAt: new Date().toISOString(), requestId: id, ...obj(data) }, null, 2), {
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Disposition': `attachment; filename="velo-data-${name}.json"`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  } catch (e) {
+    unstable_rethrow(e); // expired session: adminFetch redirects to /sign-in
+    const status = e instanceof ApiError && e.status >= 400 && e.status < 500 ? e.status : 502;
+    return text(errorMessage(e), status);
+  }
 }
