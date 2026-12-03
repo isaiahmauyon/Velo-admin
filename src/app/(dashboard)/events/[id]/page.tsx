@@ -122,7 +122,7 @@ export default async function EventPage({ params }: PageProps<'/events/[id]'>) {
                 }
                 confirmLabel="Cancel event and refund"
                 reasonPlaceholder="Why it’s cancelled. Guests see this in their email."
-                disabledReason={can(admin.role, 'events.cancel') ? undefined : 'Only owners can cancel events.'}
+                disabledReason={can(admin.role, 'events.cancel') ? undefined : 'Only admins can cancel events.'}
               >
                 <TextField label={`Type “${event.title}” to confirm`} name="confirm" required autoComplete="off" />
               </ActionDialog>

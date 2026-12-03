@@ -16,7 +16,7 @@ const roleOptions = (Object.keys(roleLabels) as AdminRole[]).map((r) => [r, role
 export default async function StaffPage() {
   const admin = await requireAdmin();
   const admins = listAdmins();
-  const noRole = can(admin.role, 'staff.manage') ? undefined : 'Only owners can manage staff.';
+  const noRole = can(admin.role, 'staff.manage') ? undefined : 'Only admins can manage staff.';
 
   return (
     <>
@@ -84,7 +84,7 @@ export default async function StaffPage() {
                         tone="outline"
                         label="Change role"
                         title={`Change ${a.name}’s role`}
-                        description="Their access changes on their next click. There must always be at least one owner."
+                        description="Their access changes on their next click. There must always be at least one admin."
                         disabledReason={noRole}
                       >
                         <SelectField label="New role" name="role" defaultValue={a.role} options={roleOptions} />

@@ -20,7 +20,7 @@ export default async function HostPage({ params }: PageProps<'/hosts/[id]'>) {
   if (!data) notFound();
   const { host, owner, events, payouts, bankRisk, notes } = data;
   const verify = can(admin.role, 'hosts.verify') ? undefined : 'Your role can’t do this.';
-  const managePayouts = can(admin.role, 'payouts.manage') ? undefined : 'Only finance and owners can hold payouts.';
+  const managePayouts = can(admin.role, 'payouts.manage') ? undefined : 'Only finance and admins can hold payouts.';
   const lastChange = host.bankHistory.at(-1);
   const upcoming = payouts.filter((p) => p.status === 'scheduled' || p.status === 'processing');
 

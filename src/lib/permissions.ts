@@ -33,7 +33,7 @@ export function can(role: AdminRole, permission: Permission): boolean {
 }
 
 export const roleLabels: Record<AdminRole, { name: string; summary: string }> = {
-  owner: { name: 'Owner', summary: 'Everything, including cancelling events, settings and staff.' },
+  owner: { name: 'Admin', summary: 'Everything, including cancelling events, settings and staff.' },
   finance: { name: 'Finance', summary: 'Refunds, payouts, payment problems, promo codes and ticket help.' },
   trust: { name: 'Trust & safety', summary: 'Event review, moderation of events and posts, users, host verification and reports.' },
   support: { name: 'Support', summary: 'Ticket help, emails, hiding posts, reports and privacy requests.' },

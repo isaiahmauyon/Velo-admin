@@ -32,7 +32,7 @@ export default async function ContentPage({ searchParams }: PageProps<'/content'
   const kind = pickParam(sp.kind, ['question', 'review'] as const);
   const result = listContent({ q, view, kind, page: num(sp.page) });
   const flaggedCount = attentionCounts().content;
-  const noRole = can(admin.role, 'content.moderate') ? undefined : 'Only trust & safety, support and owners moderate posts.';
+  const noRole = can(admin.role, 'content.moderate') ? undefined : 'Only trust & safety, support and admins moderate posts.';
 
   return (
     <>

@@ -18,7 +18,7 @@ const offLabel = (p: PromoCode) =>
 export default async function PromosPage() {
   const admin = await requireAdmin();
   const { items, totals, eventOptions } = listPromos();
-  const noRole = can(admin.role, 'promos.manage') ? undefined : 'Only finance and owners manage promo codes.';
+  const noRole = can(admin.role, 'promos.manage') ? undefined : 'Only finance and admins manage promo codes.';
 
   return (
     <>

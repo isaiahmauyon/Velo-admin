@@ -19,7 +19,7 @@ export default async function OrdersPage({ searchParams }: PageProps<'/orders'>)
   const q = str(sp.q);
   const status = pickParam(sp.status, ['paid', 'free', 'refund_requested', 'refunded'] as const);
   const result = listOrders({ q, status, page: num(sp.page) });
-  const noRole = can(admin.role, 'orders.refund') ? undefined : 'Only finance and owners can refund.';
+  const noRole = can(admin.role, 'orders.refund') ? undefined : 'Only finance and admins can refund.';
 
   return (
     <>

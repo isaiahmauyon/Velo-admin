@@ -641,7 +641,7 @@ export async function changeAdminRole(_p: ActionResult | null, form: FormData) {
     const role = field(form, 'role') as AdminRole;
     if (!roles.includes(role)) throw new Error('Pick a role.');
     if (role === target.role) throw new Error('They already have that role.');
-    if (target.role === 'owner' && target.status === 'active' && activeOwners().length === 1) throw new Error('There has to be at least one owner. Make someone else owner first.');
+    if (target.role === 'owner' && target.status === 'active' && activeOwners().length === 1) throw new Error('There has to be at least one admin. Make someone else an admin first.');
     const reason = reasonFrom(form);
     const before = target.role;
     target.role = role;
@@ -655,7 +655,7 @@ export async function setAdminStatus(_p: ActionResult | null, form: FormData) {
     const target = find(db().admins, field(form, 'id'), 'staff member');
     const disable = field(form, 'status') === 'disabled';
     if (disable && target.id === admin.id) throw new Error('You can’t disable your own account.');
-    if (disable && target.role === 'owner' && activeOwners().length === 1) throw new Error('There has to be at least one active owner.');
+    if (disable && target.role === 'owner' && activeOwners().length === 1) throw new Error('There has to be at least one active admin.');
     const reason = reasonFrom(form);
     target.status = disable ? 'disabled' : 'active';
     log(admin, disable ? 'Disabled staff' : 'Re-enabled staff', 'admin', target.id, target.name, reason);

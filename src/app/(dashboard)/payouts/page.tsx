@@ -21,7 +21,7 @@ export default async function PayoutsPage({ searchParams }: PageProps<'/payouts'
   const status = pickParam(sp.status, statuses);
   const result = listPayouts({ q, status, page: num(sp.page) });
   const totals = payoutTotals();
-  const noRole = can(admin.role, 'payouts.manage') ? undefined : 'Only finance and owners can manage payouts.';
+  const noRole = can(admin.role, 'payouts.manage') ? undefined : 'Only finance and admins can manage payouts.';
 
   return (
     <>

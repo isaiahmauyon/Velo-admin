@@ -27,7 +27,7 @@ export default async function OrderPage({ params }: PageProps<'/orders/[id]'>) {
   if (!data) notFound();
   const { order, event, disputes, webhooks, notes, emails, suppressed } = data;
   const support = can(admin.role, 'orders.support') ? undefined : 'Your role can’t do this.';
-  const refund = can(admin.role, 'orders.refund') ? undefined : 'Only finance and owners can refund.';
+  const refund = can(admin.role, 'orders.refund') ? undefined : 'Only finance and admins can refund.';
   const active = order.status !== 'refunded' && order.status !== 'cancelled';
 
   return (
@@ -92,7 +92,7 @@ export default async function OrderPage({ params }: PageProps<'/orders/[id]'>) {
           <span className="flex-1">
             <span className="font-semibold">Refund failed:</span> {order.refundFailureReason}
           </span>
-          <RefundFixes id={order.id} disabledReason={can(admin.role, 'payments.manage') ? undefined : 'Only finance and owners can do this.'} />
+          <RefundFixes id={order.id} disabledReason={can(admin.role, 'payments.manage') ? undefined : 'Only finance and admins can do this.'} />
         </div>
       )}
 

@@ -14,7 +14,7 @@ export const metadata: Metadata = { title: 'Payment checks' };
 export default async function PaymentsPage() {
   const admin = await requireAdmin();
   const p = getPayments();
-  const noRole = can(admin.role, 'payments.manage') ? undefined : 'Only finance and owners can do this.';
+  const noRole = can(admin.role, 'payments.manage') ? undefined : 'Only finance and admins can do this.';
 
   const tiles = [
     { label: 'Chargebacks to answer', value: p.openDisputes.length, href: '#disputes' },

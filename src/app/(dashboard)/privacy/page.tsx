@@ -13,7 +13,7 @@ export const metadata: Metadata = { title: 'Privacy requests' };
 export default async function PrivacyPage() {
   const admin = await requireAdmin();
   const requests = listPrivacy();
-  const noRole = can(admin.role, 'privacy.handle') ? undefined : 'Only support and owners handle these.';
+  const noRole = can(admin.role, 'privacy.handle') ? undefined : 'Only support and admins handle these.';
 
   return (
     <>

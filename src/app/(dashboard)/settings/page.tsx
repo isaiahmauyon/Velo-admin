@@ -28,7 +28,7 @@ export default async function SettingsPage() {
         }
       />
       <Card className="max-w-2xl">
-        <CardHeader title="Fees and payouts" action={canEdit ? undefined : <span className="text-xs text-muted-foreground">Only owners can change these</span>} />
+        <CardHeader title="Fees and payouts" action={canEdit ? undefined : <span className="text-xs text-muted-foreground">Only admins can change these</span>} />
         <SettingsForm settings={settings} canEdit={canEdit} />
       </Card>
     </>
