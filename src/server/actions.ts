@@ -43,6 +43,20 @@ export async function signIn(_prev: ActionResult | null, form: FormData): Promis
     return { ok: false, error: 'That email and password don’t match a staff account.' };
   }
   attempts.delete(email);
+  await startSession(admin, 'Signed in');
+  redirect(safeNext(form.get('next')));
+}
+
+/** One-click demo sign-in as any active staff account. Dev only: it skips the password. */
+export async function demoSignIn(form: FormData) {
+  if (process.env.NODE_ENV === 'production') throw new Error('Demo sign-in is off in production.');
+  const admin = db().admins.find((a) => a.id === String(form.get('adminId') ?? '') && a.status === 'active');
+  if (!admin) throw new Error('That demo account doesn’t exist.');
+  await startSession(admin, 'Signed in (demo)');
+  redirect(safeNext(form.get('next')));
+}
+
+async function startSession(admin: Admin, action: string) {
   admin.lastSignInAt = new Date().toISOString();
   (await cookies()).set(SESSION_COOKIE, await signSession({ adminId: admin.id, exp: Date.now() + SESSION_TTL_SECONDS * 1000 }), {
     httpOnly: true,
@@ -51,9 +65,12 @@ export async function signIn(_prev: ActionResult | null, form: FormData): Promis
     path: '/',
     maxAge: SESSION_TTL_SECONDS,
   });
-  log(admin, 'Signed in', 'session', admin.id, admin.email);
-  const next = String(form.get('next') ?? '/');
-  redirect(next.startsWith('/') && !next.startsWith('//') ? next : '/');
+  log(admin, action, 'session', admin.id, admin.email);
+}
+
+function safeNext(value: FormDataEntryValue | null) {
+  const next = String(value ?? '/');
+  return next.startsWith('/') && !next.startsWith('//') ? next : '/';
 }
 
 export async function signOut() {
