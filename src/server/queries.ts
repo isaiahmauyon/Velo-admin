@@ -1,11 +1,11 @@
 import 'server-only';
 import { db } from './db';
-import type { ContentItem, EmailLog, EventStatus, Order, KycStatus, OrderStatus, PayoutStatus, ReportStatus, UserStatus } from './types';
+import type { ContentItem, EmailLog, EventStatus, KycStatus, OrderStatus, PayoutStatus, ReportStatus, UserStatus } from './types';
 
-// Reads for each screen. Each function maps to one GET /admin/* endpoint in docs/admin-endpoints.md.
+// Mock reads for each screen, from the in-memory db. docs/backend-integration.md maps each one to
+// the backend endpoint that replaces it.
 
 export const PAGE_SIZE = 25;
-const DAY = 86_400_000;
 
 export type Page<T> = { items: T[]; total: number; page: number; pages: number };
 
@@ -18,152 +18,7 @@ function paginate<T>(items: T[], page = 1): Page<T> {
 const matches = (q: string | undefined, ...fields: (string | undefined)[]) =>
   !q || fields.some((f) => f?.toLowerCase().includes(q.toLowerCase()));
 
-// ---------- Overview ----------
-
-export type OverviewRange = '7' | '30' | '90' | '365' | 'custom';
-export type OverviewFilter = { range?: OverviewRange; from?: string; to?: string; city?: string; category?: string; metric?: 'revenue' | 'tickets' };
-
-const LAGOS = '+01:00';
-const counted = (o: Order) => o.status === 'paid' || o.status === 'refund_requested';
-
-/** Start and end (ms) of the chosen period. Custom dates are whole days in Lagos time. */
-function periodBounds(f: OverviewFilter, now: number) {
-  if (f.range === 'custom' && f.from && f.to) {
-    const a = new Date(`${f.from}T00:00:00${LAGOS}`).getTime();
-    const b = new Date(`${f.to}T23:59:59.999${LAGOS}`).getTime();
-    if (Number.isFinite(a) && Number.isFinite(b) && a <= b) return { start: a, end: Math.min(b, now), custom: true };
-  }
-  const days = Number(f.range === 'custom' ? 30 : (f.range ?? 30));
-  return { start: now - days * DAY, end: now, custom: false };
-}
-
-/** Day buckets up to a month, weeks up to ~4 months, calendar months beyond. */
-function buckets(start: number, end: number) {
-  const span = end - start;
-  if (span <= 32 * DAY || span <= 120 * DAY) {
-    const size = span <= 32 * DAY ? DAY : 7 * DAY;
-    const out: { start: number; end: number }[] = [];
-    for (let t = end; t > start; t -= size) out.unshift({ start: Math.max(start, t - size), end: t });
-    return { unit: size === DAY ? ('day' as const) : ('week' as const), list: out };
-  }
-  const out: { start: number; end: number }[] = [];
-  const d = new Date(start);
-  let cursor = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
-  while (cursor < end) {
-    const n = new Date(cursor);
-    const next = Date.UTC(n.getUTCFullYear(), n.getUTCMonth() + 1, 1);
-    out.push({ start: Math.max(cursor, start), end: Math.min(next, end) });
-    cursor = next;
-  }
-  return { unit: 'month' as const, list: out };
-}
-
-export function getOverview(f: OverviewFilter = {}) {
-  const { events, orders, payouts, reports, hosts, users, audit } = db();
-  const now = Date.now();
-  const { start, end, custom } = periodBounds(f, now);
-  const span = end - start;
-  const prevStart = start - span;
-
-  const eventById = new Map(events.map((e) => [e.id, e]));
-  const inScope = (o: Order) => {
-    const e = eventById.get(o.eventId);
-    return !!e && (!f.city || e.city === f.city) && (!f.category || e.category === f.category);
-  };
-  const scoped = orders.filter(inScope);
-  const at = (o: { createdAt: string }) => new Date(o.createdAt).getTime();
-  const current = scoped.filter((o) => at(o) > start && at(o) <= end);
-  const previous = scoped.filter((o) => at(o) > prevStart && at(o) <= start);
-
-  const totals = (xs: Order[]) => {
-    const paid = xs.filter(counted);
-    const gmv = paid.reduce((s, o) => s + o.subtotal, 0);
-    return {
-      gmv,
-      commission: paid.reduce((s, o) => s + o.commission, 0),
-      tickets: xs.filter((o) => o.status !== 'refunded' && o.status !== 'cancelled').reduce((s, o) => s + o.quantity, 0),
-      orders: paid.length,
-      avgOrder: paid.length ? Math.round(gmv / paid.length) : 0,
-    };
-  };
-  const now_ = totals(current);
-  const before = totals(previous);
-  const change = (a: number, b: number) => (b ? (a - b) / b : null);
-
-  const { unit, list } = buckets(start, end);
-  const series = list.map((b) => {
-    const xs = current.filter((o) => at(o) > b.start && at(o) <= b.end);
-    const paid = xs.filter(counted);
-    return {
-      start: new Date(b.start).toISOString(),
-      end: new Date(b.end).toISOString(),
-      revenue: paid.reduce((s, o) => s + o.subtotal, 0),
-      tickets: xs.filter((o) => o.status !== 'refunded' && o.status !== 'cancelled').reduce((s, o) => s + o.quantity, 0),
-    };
-  });
-
-  const breakdown = (key: 'city' | 'category') => {
-    const m = new Map<string, number>();
-    for (const o of current.filter(counted)) {
-      const k = eventById.get(o.eventId)![key];
-      m.set(k, (m.get(k) ?? 0) + o.subtotal);
-    }
-    return [...m].map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value);
-  };
-
-  const byEvent = new Map<string, { revenue: number; tickets: number }>();
-  for (const o of current.filter(counted)) {
-    const r = byEvent.get(o.eventId) ?? { revenue: 0, tickets: 0 };
-    r.revenue += o.subtotal;
-    r.tickets += o.quantity;
-    byEvent.set(o.eventId, r);
-  }
-  const topEvents = [...byEvent]
-    .map(([id, r]) => ({ event: eventById.get(id)!, ...r }))
-    .sort((a, b) => b.revenue - a.revenue)
-    .slice(0, 5);
-
-  const scopedEvents = events.filter((e) => (!f.city || e.city === f.city) && (!f.category || e.category === f.category));
-  const scopedEventIds = new Set(scopedEvents.map((e) => e.id));
-  const newUsers = users.filter((u) => at(u) > start && at(u) <= end && (!f.city || u.city === f.city));
-
-  return {
-    period: { start: new Date(start).toISOString(), end: new Date(end).toISOString(), days: Math.round(span / DAY), custom, unit, today: new Date(now + 3600_000).toISOString().slice(0, 10) },
-    ...now_,
-    change: {
-      gmv: change(now_.gmv, before.gmv),
-      commission: change(now_.commission, before.commission),
-      tickets: change(now_.tickets, before.tickets),
-      avgOrder: change(now_.avgOrder, before.avgOrder),
-    },
-    previousGmv: before.gmv,
-    newUsers: newUsers.length,
-    liveEvents: scopedEvents.filter((e) => e.status === 'published').length,
-    pendingPayouts: payouts
-      .filter((p) => (p.status === 'scheduled' || p.status === 'processing' || p.status === 'on_hold') && scopedEventIds.has(p.eventId))
-      .reduce((s, p) => s + p.amount, 0),
-    series,
-    byCity: breakdown('city'),
-    byCategory: breakdown('category'),
-    topEvents,
-    options: {
-      cities: [...new Set(events.map((e) => e.city))].sort(),
-      categories: [...new Set(events.map((e) => e.category))].sort(),
-    },
-    attention: {
-      reviews: events.filter((e) => e.status === 'in_review').length,
-      payments: paymentProblems().total,
-      privacy: db().privacyRequests.filter((p) => p.status === 'pending').length,
-      content: db().content.filter((c) => c.status === 'visible' && c.flags > 0 && !c.flagsClearedBy).length,
-      reports: reports.filter((r) => r.status === 'open').length,
-      kyc: hosts.filter((h) => h.kyc === 'pending').length,
-      refunds: orders.filter((o) => o.status === 'refund_requested').length,
-      failedPayouts: payouts.filter((p) => p.status === 'failed').length,
-      heldPayouts: payouts.filter((p) => p.status === 'on_hold').length,
-    },
-    recentAudit: audit.slice(0, 6),
-  };
-}
+// The dashboard (overview + attention counts) reads the backend: see ./api/overview.ts.
 
 // ---------- Lists ----------
 

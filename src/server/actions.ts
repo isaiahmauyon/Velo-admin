@@ -1,49 +1,15 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { cookies } from 'next/headers';
-import { redirect, unstable_rethrow } from 'next/navigation';
-import { SESSION_COOKIE, SESSION_TTL_SECONDS, signSession } from '@/lib/session-token';
+import { unstable_rethrow } from 'next/navigation';
 import type { Permission } from '@/lib/permissions';
-import { currentAdmin, requirePermission } from './auth';
+import { requirePermission } from './auth';
 import { db } from './db';
 import type { Admin, AdminRole, AuditEntry, EmailLog, Order, PromoCode } from './types';
 
 export type ActionResult = { ok: true; message?: string } | { ok: false; error: string };
 
-// ---------- Sign-in ----------
-
-/** Open sign-in: one click signs in as the first active admin. No email or password. */
-export async function signIn(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
-  const admin = db().admins.find((a) => a.role === 'owner' && a.status === 'active');
-  if (!admin) return { ok: false, error: 'There’s no active admin account to sign in as.' };
-  await startSession(admin, 'Signed in');
-  redirect(safeNext(form.get('next')));
-}
-
-async function startSession(admin: Admin, action: string) {
-  admin.lastSignInAt = new Date().toISOString();
-  (await cookies()).set(SESSION_COOKIE, await signSession({ adminId: admin.id, exp: Date.now() + SESSION_TTL_SECONDS * 1000 }), {
-    httpOnly: true,
-    secure: process.env.NODE_ENV !== 'development',
-    sameSite: 'strict',
-    path: '/',
-    maxAge: SESSION_TTL_SECONDS,
-  });
-  log(admin, action, 'session', admin.id, admin.email);
-}
-
-function safeNext(value: FormDataEntryValue | null) {
-  const next = String(value ?? '/');
-  return next.startsWith('/') && !next.startsWith('//') ? next : '/';
-}
-
-export async function signOut() {
-  const admin = await currentAdmin();
-  if (admin) log(admin, 'Signed out', 'session', admin.id, admin.email);
-  (await cookies()).delete(SESSION_COOKIE);
-  redirect('/sign-in');
-}
+// Sign-in and sign-out live in ./auth-actions.ts and talk to the backend.
 
 // ---------- Helpers ----------
 

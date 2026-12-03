@@ -63,7 +63,8 @@ export default async function StaffPage() {
                         {a.name} {a.id === admin.id && <span className="font-normal text-muted-foreground">(you)</span>}
                       </span>
                       <span className="block text-xs text-muted-foreground">
-                        {a.email} · {a.invitedBy ? `invited by ${a.invitedBy}` : `since ${formatDate(a.createdAt)}`}
+                        {a.email}
+                        {a.invitedBy ? ` · invited by ${a.invitedBy}` : a.createdAt ? ` · since ${formatDate(a.createdAt)}` : ''}
                       </span>
                     </span>
                   </span>

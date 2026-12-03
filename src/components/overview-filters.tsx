@@ -20,7 +20,8 @@ type Props = {
   category?: string;
   metric: string;
   cities: string[];
-  categories: string[];
+  /** `value` goes in the URL and to the API; `label` is shown. */
+  categories: { value: string; label: string }[];
   today: string;
 };
 
@@ -98,7 +99,7 @@ export function OverviewFilters({ range, from, to, city, category, metric, citie
       <select id="ov-category" name="category" defaultValue={category ?? ''} onChange={() => form.current?.requestSubmit()} className={select}>
         <option value="">All categories</option>
         {categories.map((c) => (
-          <option key={c} value={c}>{c}</option>
+          <option key={c.value} value={c.value}>{c.label}</option>
         ))}
       </select>
       <noscript>

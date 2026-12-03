@@ -6,7 +6,7 @@ import { Card, CardHeader, PageHeader, pickParam, str } from '@/components/ui-bi
 import { formatCount, formatDate, formatNaira, formatNairaCompact, timeAgo } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { requireAdmin } from '@/server/auth';
-import { getOverview, type OverviewFilter } from '@/server/queries';
+import { fetchFilterOptions, fetchOverview, type OverviewFilter } from '@/server/api/overview';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -80,12 +80,13 @@ export default async function OverviewPage({ searchParams }: PageProps<'/'>) {
     category: str(sp.category),
     metric: pickParam(sp.metric, ['revenue', 'tickets'] as const) ?? 'revenue',
   };
-  const o = getOverview(filter);
+  const [o, options] = await Promise.all([fetchOverview(filter), fetchFilterOptions()]);
   const first = admin.name.split(' ')[0];
 
   const periodWord = o.period.custom ? `${o.period.days} days` : filter.range === '365' ? '12 months' : `${filter.range} days`;
   const periodText = `${formatDate(o.period.start)} – ${formatDate(o.period.end)}`;
-  const scope = [filter.city, filter.category].filter(Boolean).join(' · ');
+  const categoryLabel = options.categories.find((c) => c.value === filter.category)?.label ?? filter.category;
+  const scope = [filter.city, categoryLabel].filter(Boolean).join(' · ');
 
   const qs = (next: Partial<Record<keyof OverviewFilter, string | undefined>>) => {
     const p = new URLSearchParams();
@@ -99,11 +100,13 @@ export default async function OverviewPage({ searchParams }: PageProps<'/'>) {
     return s ? `/?${s}` : '/';
   };
 
+  // `change`, `series`, `byCity`, `byCategory` and `topEvents` aren't sent by the backend yet
+  // (see docs/backend-integration.md). Each section is left out until its data arrives.
   const stats = [
-    { label: 'Ticket sales', value: formatNairaCompact(o.gmv), title: formatNaira(o.gmv), change: o.change.gmv },
-    { label: 'Velo commission', value: formatNairaCompact(o.commission), title: formatNaira(o.commission), change: o.change.commission },
-    { label: 'Tickets sold', value: formatCount(o.tickets), title: `${formatCount(o.orders)} paid orders`, change: o.change.tickets },
-    { label: 'Average order', value: formatNaira(o.avgOrder), title: 'Ticket price only, before the service fee', change: o.change.avgOrder },
+    { label: 'Ticket sales', value: formatNairaCompact(o.gmv), title: formatNaira(o.gmv), change: o.change?.gmv },
+    { label: 'Velo commission', value: formatNairaCompact(o.commission), title: formatNaira(o.commission), change: o.change?.commission },
+    { label: 'Tickets sold', value: formatCount(o.tickets), title: `${formatCount(o.orders)} paid orders`, change: o.change?.tickets },
+    { label: 'Average order', value: formatNaira(o.avgOrder), title: 'Ticket price only, before the service fee', change: o.change?.avgOrder },
   ];
 
   const groups = [
@@ -111,9 +114,9 @@ export default async function OverviewPage({ searchParams }: PageProps<'/'>) {
       title: 'Money',
       items: [
         { count: o.attention.payments, label: 'Payment problems', href: '/payments', urgent: true },
-        { count: o.attention.failedPayouts, label: 'Failed payouts', href: '/payouts?status=failed', urgent: true },
-        { count: o.attention.refunds, label: 'Refund requests', href: '/orders?status=refund_requested' },
-        { count: o.attention.heldPayouts, label: 'Payouts on hold', href: '/payouts?status=on_hold' },
+        // The backend counts failed and held payouts together.
+        { count: o.attention.payouts, label: 'Payouts failed or on hold', href: '/payouts', urgent: true },
+        { count: o.attention.orders, label: 'Refund requests', href: '/orders?status=refund_requested' },
       ],
     },
     {
@@ -121,8 +124,8 @@ export default async function OverviewPage({ searchParams }: PageProps<'/'>) {
       items: [
         { count: o.attention.reports, label: 'Open reports', href: '/reports?status=open', urgent: true },
         { count: o.attention.content, label: 'Flagged posts', href: '/content' },
-        { count: o.attention.reviews, label: 'Events to review', href: '/events?status=in_review' },
-        { count: o.attention.kyc, label: 'Hosts to verify', href: '/hosts?kyc=pending' },
+        { count: o.attention.events, label: 'Events to review', href: '/events?status=in_review' },
+        { count: o.attention.hosts, label: 'Hosts to verify', href: '/hosts?kyc=pending' },
       ],
     },
     {
@@ -133,7 +136,8 @@ export default async function OverviewPage({ searchParams }: PageProps<'/'>) {
     .map((g) => ({ ...g, items: g.items.filter((i) => i.count > 0) }))
     .filter((g) => g.items.length);
   const waiting = groups.reduce((s, g) => s + g.items.reduce((t, i) => t + i.count, 0), 0);
-  const hasSales = o.series.some((p) => p.revenue > 0 || p.tickets > 0);
+  const hasSales = !!o.series?.some((p) => p.revenue > 0 || p.tickets > 0);
+  const hasBreakdowns = !!(o.byCity || o.byCategory || o.topEvents);
 
   return (
     <>
@@ -159,8 +163,8 @@ export default async function OverviewPage({ searchParams }: PageProps<'/'>) {
         city={filter.city}
         category={filter.category}
         metric={filter.metric!}
-        cities={o.options.cities}
-        categories={o.options.categories}
+        cities={options.cities}
+        categories={options.categories}
         today={o.period.today}
       />
 
@@ -171,14 +175,17 @@ export default async function OverviewPage({ searchParams }: PageProps<'/'>) {
             <p className="mt-2 truncate font-display text-xl font-bold tracking-tight sm:text-[28px]" title={s.title}>
               {s.value}
             </p>
-            <p className="mt-2 text-xs">
-              <Change value={s.change} period={periodWord} />
-            </p>
+            {s.change !== undefined && (
+              <p className="mt-2 text-xs">
+                <Change value={s.change} period={periodWord} />
+              </p>
+            )}
           </Card>
         ))}
       </div>
 
-      <div className="mt-4 grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+      <div className={cn('mt-4 grid items-start gap-4', o.series ? 'lg:grid-cols-[minmax(0,1fr)_320px]' : 'lg:grid-cols-2')}>
+        {o.series && (
         <Card className="relative">
           <CardHeader
             title={filter.metric === 'tickets' ? 'Tickets sold' : 'Ticket sales'}
@@ -205,14 +212,15 @@ export default async function OverviewPage({ searchParams }: PageProps<'/'>) {
           />
           <div className="px-4 pb-4 pt-5 sm:px-5">
             {hasSales ? (
-              <SalesChart points={o.series} unit={o.period.unit} metric={filter.metric!} />
+              <SalesChart points={o.series} unit={o.period.unit ?? 'day'} metric={filter.metric!} />
             ) : (
               <p className="py-24 text-center text-sm text-muted-foreground">No ticket sales match these filters.</p>
             )}
           </div>
         </Card>
+        )}
 
-        <div className="space-y-4">
+        <div className={cn('space-y-4', !o.series && 'contents')}>
           <Card className="grid grid-cols-2 divide-x divide-white/[0.06]">
             <Link href="/payouts?status=scheduled" className="rounded-l-2xl p-4 hover:bg-white/[0.03]">
               <p className="text-xs text-muted-foreground">Owed to hosts</p>
@@ -255,10 +263,12 @@ export default async function OverviewPage({ searchParams }: PageProps<'/'>) {
         </div>
       </div>
 
+      {hasBreakdowns && (
       <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        <Breakdown title="Sales by city" rows={o.byCity} active={filter.city} hrefFor={(c) => qs({ city: filter.city === c ? undefined : c })} />
-        <Breakdown title="Sales by category" rows={o.byCategory} active={filter.category} hrefFor={(c) => qs({ category: filter.category === c ? undefined : c })} />
+        {o.byCity && <Breakdown title="Sales by city" rows={o.byCity} active={filter.city} hrefFor={(c) => qs({ city: filter.city === c ? undefined : c })} />}
+        {o.byCategory && <Breakdown title="Sales by category" rows={o.byCategory} active={filter.category} hrefFor={(c) => qs({ category: filter.category === c ? undefined : c })} />}
 
+        {o.topEvents && (
         <Card className="md:col-span-2 xl:col-span-1">
           <CardHeader title="Top events" action={<span className="text-xs text-muted-foreground">Sales in this period</span>} />
           {o.topEvents.length ? (
@@ -285,10 +295,13 @@ export default async function OverviewPage({ searchParams }: PageProps<'/'>) {
             <p className="px-5 py-8 text-center text-sm text-muted-foreground">No sales in this period.</p>
           )}
         </Card>
+        )}
       </div>
+      )}
 
       <Card className="mt-4">
         <CardHeader title="Recent admin activity" action={<Link href="/audit" className="text-xs font-semibold text-lime hover:underline">Audit log</Link>} />
+        {o.recentAudit.length === 0 && <p className="px-5 py-8 text-center text-sm text-muted-foreground">No admin activity yet.</p>}
         <ul className="grid grid-cols-1 md:grid-cols-2">
           {o.recentAudit.map((a) => (
             <li key={a.id} className="min-w-0 border-b border-white/[0.06] px-5 py-3 text-sm">

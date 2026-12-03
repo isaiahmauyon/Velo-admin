@@ -1,5 +1,5 @@
-// Shapes the admin console works with. They mirror what the Velo backend will return from
-// the /admin/* endpoints (see docs/admin-endpoints.md). Money is whole naira.
+// Shapes the admin console works with. Most screens still read them from the mock db; see
+// docs/backend-integration.md for how each maps to the backend's /admin/v1 API. Money is whole naira.
 
 export type AdminRole = 'owner' | 'finance' | 'trust' | 'support';
 
@@ -11,7 +11,8 @@ export type Admin = {
   status: 'active' | 'invited' | 'disabled';
   lastSignInAt?: string;
   invitedBy?: string;
-  createdAt: string;
+  /** Not in the backend's AdminProfile; only the mock staff list has it. */
+  createdAt?: string;
 };
 
 export type UserStatus = 'active' | 'suspended';
