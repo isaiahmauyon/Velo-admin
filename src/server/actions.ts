@@ -4,6 +4,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { revalidatePath } from 'next/cache';
 import { cookies } from 'next/headers';
 import { redirect, unstable_rethrow } from 'next/navigation';
+import { demoEnabled } from '@/lib/demo';
 import { SESSION_COOKIE, SESSION_TTL_SECONDS, signSession } from '@/lib/session-token';
 import type { Permission } from '@/lib/permissions';
 import { currentAdmin, requirePermission } from './auth';
@@ -47,9 +48,9 @@ export async function signIn(_prev: ActionResult | null, form: FormData): Promis
   redirect(safeNext(form.get('next')));
 }
 
-/** One-click demo sign-in as any active staff account. Dev only: it skips the password. */
+/** One-click demo sign-in as any active staff account; it skips the password. */
 export async function demoSignIn(form: FormData) {
-  if (process.env.NODE_ENV === 'production') throw new Error('Demo sign-in is off in production.');
+  if (!demoEnabled()) throw new Error('Demo sign-in is turned off. Set DEMO_MODE=true to turn it on.');
   const admin = db().admins.find((a) => a.id === String(form.get('adminId') ?? '') && a.status === 'active');
   if (!admin) throw new Error('That demo account doesn’t exist.');
   await startSession(admin, 'Signed in (demo)');

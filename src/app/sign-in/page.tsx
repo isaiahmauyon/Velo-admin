@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Image from 'next/image';
 import { redirect } from 'next/navigation';
+import { demoEnabled } from '@/lib/demo';
 import { currentAdmin } from '@/server/auth';
 import { DemoAccounts } from './demo-accounts';
 import { SignInForm } from './sign-in-form';
@@ -21,7 +22,7 @@ export default async function SignInPage({ searchParams }: PageProps<'/sign-in'>
         <h1 className="font-display text-2xl font-bold">Staff sign-in</h1>
         <p className="mt-1.5 text-sm text-muted-foreground">For the Velo team only. Every action you take here is logged.</p>
         <SignInForm next={typeof next === 'string' ? next : '/'} />
-        {process.env.NODE_ENV !== 'production' && <DemoAccounts next={typeof next === 'string' ? next : '/'} />}
+        {demoEnabled() && <DemoAccounts next={typeof next === 'string' ? next : '/'} />}
       </div>
     </main>
   );
