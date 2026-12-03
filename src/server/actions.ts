@@ -4,7 +4,6 @@ import { timingSafeEqual } from 'node:crypto';
 import { revalidatePath } from 'next/cache';
 import { cookies } from 'next/headers';
 import { redirect, unstable_rethrow } from 'next/navigation';
-import { demoEnabled } from '@/lib/demo';
 import { SESSION_COOKIE, SESSION_TTL_SECONDS, signSession } from '@/lib/session-token';
 import type { Permission } from '@/lib/permissions';
 import { currentAdmin, requirePermission } from './auth';
@@ -28,8 +27,8 @@ function passwordMatches(input: string) {
 }
 
 export async function signIn(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
-  if (process.env.NODE_ENV === 'production') {
-    return { ok: false, error: 'Dev sign-in is off in production. Connect the backend’s /admin/auth endpoints first.' };
+  if ((process.env.ADMIN_DEV_PASSWORD ?? '').length < 12) {
+    return { ok: false, error: 'Sign-in isn’t set up. Set ADMIN_DEV_PASSWORD (12+ characters) on the server.' };
   }
   const email = String(form.get('email') ?? '').trim().toLowerCase();
   const password = String(form.get('password') ?? '');
@@ -45,15 +44,6 @@ export async function signIn(_prev: ActionResult | null, form: FormData): Promis
   }
   attempts.delete(email);
   await startSession(admin, 'Signed in');
-  redirect(safeNext(form.get('next')));
-}
-
-/** One-click demo sign-in as any active staff account; it skips the password. */
-export async function demoSignIn(form: FormData) {
-  if (!demoEnabled()) throw new Error('Demo sign-in is turned off. Set DEMO_MODE=true to turn it on.');
-  const admin = db().admins.find((a) => a.id === String(form.get('adminId') ?? '') && a.status === 'active');
-  if (!admin) throw new Error('That demo account doesn’t exist.');
-  await startSession(admin, 'Signed in (demo)');
   redirect(safeNext(form.get('next')));
 }
 
