@@ -6,6 +6,9 @@ import { formatDate, formatDateTime, formatNaira, timeAgo } from '@/lib/format';
 import { can } from '@/lib/permissions';
 import { cancelEvent, restoreEvent, reviewEvent, setEventFeatured, suspendEvent } from '@/server/api-actions';
 import { fetchCancelPreview, fetchEvent } from '@/server/api/events';
+import { fetchEventOrders } from '@/server/api/orders';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { channelLabels } from '@/components/order-bits';
 import { requireAdmin } from '@/server/auth';
 
 const noRole = 'Your role can’t do this.';
@@ -28,7 +31,11 @@ export default async function EventPage({ params }: PageProps<'/events/[id]'>) {
   const onSale = ON_SALE.includes(event.status);
   const cancellable = onSale || event.status === 'suspended' || event.status === 'ended';
   // Cancel-preview needs events.cancel, so only ask when this admin could use it.
-  const preview = cancellable && mayCancel ? await fetchCancelPreview(event.id) : null;
+  const [preview, sales] = await Promise.all([
+    cancellable && mayCancel ? fetchCancelPreview(event.id) : null,
+    fetchEventOrders(event).catch(() => null),
+  ]);
+  const ticketTotal = sales?.orders.reduce((n, o) => n + (o.quantity ?? 0), 0) ?? 0;
   const subtitle = [event.category, event.startsAt && formatDate(event.startsAt), [event.venue, event.city].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
 
   return (
@@ -165,6 +172,61 @@ export default async function EventPage({ params }: PageProps<'/events/[id]'>) {
       <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
         <div className="space-y-4">
           <Card>
+            <CardHeader
+              title={sales ? `Buyers (${sales.orders.length} ${sales.orders.length === 1 ? 'order' : 'orders'}${ticketTotal ? `, ${ticketTotal} ${ticketTotal === 1 ? 'ticket' : 'tickets'}` : ''})` : 'Buyers'}
+            />
+            {!sales ? (
+              <Empty title="Couldn’t load orders">Refresh the page to try again.</Empty>
+            ) : sales.orders.length ? (
+              <Table>
+                <TableHeader>
+                  <tr>
+                    <TableHead>Buyer</TableHead>
+                    <TableHead>Order</TableHead>
+                    <TableHead className="text-right">Tickets</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="text-right">Total</TableHead>
+                  </tr>
+                </TableHeader>
+                <TableBody>
+                  {sales.orders.map((o) => (
+                    <TableRow key={o.id}>
+                      <TableCell>
+                        {o.buyerId ? (
+                          <Link href={`/users/${o.buyerId}`} className="font-medium hover:text-lime">{o.buyerName ?? o.buyerEmail ?? 'Buyer'}</Link>
+                        ) : (
+                          <span className="font-medium">{o.buyerName ?? '—'}</span>
+                        )}
+                        {o.buyerEmail && <span className="block text-xs text-muted-foreground">{o.buyerEmail}</span>}
+                      </TableCell>
+                      <TableCell>
+                        <Link href={`/orders/${o.id}`} className="font-mono text-xs font-semibold hover:text-lime">{o.reference}</Link>
+                        <span className="block text-xs text-muted-foreground">
+                          {[o.createdAt && formatDateTime(o.createdAt), o.channel && (channelLabels[o.channel] ?? o.channel)].filter(Boolean).join(' · ')}
+                        </span>
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">{o.quantity ?? '—'}</TableCell>
+                      <TableCell><Status value={o.status} /></TableCell>
+                      <TableCell className="text-right tabular-nums">{o.total !== undefined ? formatNaira(o.total) : '—'}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            ) : (
+              <Empty title="No orders yet">
+                {orderCount ? `The event has ${orderCount} orders, but the search didn’t return them. ` : 'Nobody has bought or booked a ticket. '}
+                Free RSVP tickets without an order don’t show here.
+              </Empty>
+            )}
+            {sales?.partial && (
+              <p className="border-t border-white/[0.06] px-5 py-3 text-xs text-muted-foreground">
+                Showing the first {sales.orders.length}.{' '}
+                <Link href={`/orders?q=${encodeURIComponent(event.title)}`} className="font-semibold text-lime hover:underline">See all in Orders</Link>
+              </p>
+            )}
+          </Card>
+
+          <Card>
             <CardHeader title={`Reports (${reports.length})`} />
             {reports.length ? (
               <ul className="divide-y divide-white/[0.06]">
@@ -191,7 +253,7 @@ export default async function EventPage({ params }: PageProps<'/events/[id]'>) {
               <Field label="Host">{host?.id ? <Link href={`/hosts/${host.id}`} className="hover:text-lime">{host.name ?? 'Host'}</Link> : (host?.name ?? '—')}</Field>
               {host?.email && <Field label="Host email">{host.email}</Field>}
               {host?.kyc && <Field label="Host verification"><Status value={host.kyc} /></Field>}
-              {orderCount !== undefined && <Field label="Orders">{orderCount}</Field>}
+              {orderCount !== undefined && <Field label="Orders"><Link href={`/orders?q=${encodeURIComponent(event.title)}`} className="hover:text-lime">{orderCount}</Link></Field>}
               {event.sold !== undefined && <Field label="Tickets sold">{event.capacity !== undefined ? `${event.sold} of ${event.capacity}` : event.sold}</Field>}
               {event.gross !== undefined && <Field label="Ticket sales">{formatNaira(event.gross)}</Field>}
               {event.commission !== undefined && <Field label="Velo commission">{formatNaira(event.commission)}</Field>}
