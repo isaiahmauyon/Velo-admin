@@ -61,6 +61,10 @@ const patch = (path: string, body: unknown) => adminFetch<unknown>(path, { metho
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/** "4 Dec 2026, 14:30" in Lagos time, or undefined for a missing or bad date. */
+const lagosDateTime = (iso: string | undefined) =>
+  iso && !Number.isNaN(Date.parse(iso)) ? new Intl.DateTimeFormat('en-NG', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Lagos' }).format(new Date(iso)) : undefined;
+
 /**
  * An Idempotency-Key for the @Idempotent endpoints, from the `nonce` the page made when it rendered
  * plus what was typed. A retry after a timeout replays the first request instead of acting twice,
@@ -474,10 +478,7 @@ export async function inviteAdmin(_p: ActionResult | null, form: FormData): Prom
     if (name.length < 2) throw new Invalid('Enter their full name.');
     if (!/^[^\s@]+@velo\.events$/.test(email)) throw new Invalid('Staff need a @velo.events email.');
     const result = obj(await post('/admin/v1/admins', { name, email, role: roleFrom(form) }));
-    const expires = pickStr(result, 'inviteExpiresAt');
-    const when = expires && !Number.isNaN(Date.parse(expires))
-      ? new Intl.DateTimeFormat('en-NG', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Lagos' }).format(new Date(expires))
-      : undefined;
+    const when = lagosDateTime(pickStr(result, 'inviteExpiresAt'));
     return when ? `Invite sent to ${email}. It expires ${when}.` : `Invite sent to ${email}.`;
   });
 }
@@ -502,5 +503,31 @@ export async function setAdminStatus(_p: ActionResult | null, form: FormData): P
     await patch(`/admin/v1/admins/${id}/status`, { status, reason: reasonFrom(form) });
     const name = field(form, 'name') || 'They';
     return status === 'disabled' ? `${name} is signed out and can’t sign in.` : `${name} can sign in again.`;
+  });
+}
+
+/** Fields: `id`, `name`, `email` (for the message). Sends a fresh invite link; the old one stops working. */
+export async function resendStaffInvite(_p: ActionResult | null, form: FormData): Promise<ActionResult> {
+  return call('staff.manage', async () => {
+    const id = idFrom(form, 'staff member');
+    const updated = toStaff(await post(`/admin/v1/admins/${id}/invite/resend`));
+    const email = updated?.email ?? field(form, 'email');
+    const when = lagosDateTime(updated?.inviteExpiresAt);
+    return `New invite sent${email ? ` to ${email}` : ''}.${when ? ` It expires ${when}.` : ''}`;
+  });
+}
+
+/**
+ * Fields: `id`, `name`, `reason`. Removes their authenticator and emails a link to set a new
+ * password and enrol again; they can't sign in until they do.
+ */
+export async function resetStaffAuthenticator(_p: ActionResult | null, form: FormData): Promise<ActionResult> {
+  return call('staff.manage', async (admin) => {
+    const id = idFrom(form, 'staff member');
+    if (id === admin.id) throw new Invalid('Ask another admin to reset your authenticator.');
+    const updated = toStaff(await post(`/admin/v1/admins/${id}/mfa/reset`, { reason: reasonFrom(form) }));
+    const name = updated?.name ?? (field(form, 'name') || 'They');
+    const when = lagosDateTime(updated?.inviteExpiresAt);
+    return `${name} is signed out and has been emailed a link to set up a new authenticator${when ? ` (valid until ${when})` : ''}.`;
   });
 }

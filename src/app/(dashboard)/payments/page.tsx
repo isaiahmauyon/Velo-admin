@@ -1,23 +1,60 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ActionDialog } from '@/components/action-dialog';
-import { Card, CardHeader, Empty, PageHeader, Pagination, Pill, Status, num } from '@/components/ui-bits';
+import { Card, CardHeader, Empty, PageHeader, Pagination, Pill, Status, num, pickParam } from '@/components/ui-bits';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { formatDateTime, formatNaira, hoursUntil, timeAgo } from '@/lib/format';
 import { can } from '@/lib/permissions';
-import { manualRefund, replayWebhook, respondToDispute } from '@/server/api-actions';
+import { manualRefund, replayWebhook, respondToDispute, verifyPayment } from '@/server/api-actions';
 import { fetchDisputes, fetchPaymentProblems, fetchWebhooks } from '@/server/api/payments';
 import { requireAdmin } from '@/server/auth';
 
 export const metadata: Metadata = { title: 'Payment checks' };
 
+const disputeStatuses = ['open', 'contested', 'accepted', 'won', 'lost'] as const;
+const disputeLabels: Record<(typeof disputeStatuses)[number], string> = { open: 'Open', contested: 'Contested', accepted: 'Accepted', won: 'Won', lost: 'Lost' };
+const webhookStatuses = ['failed', 'processed'] as const;
+
+/** A row of tab links for one list's status filter. `param` is that list's own query param. */
+function StatusTabs({ param, value, options, params, hash }: { param: string; value?: string; options: [string | undefined, string][]; params: Record<string, string | undefined>; hash: string }) {
+  const href = (v: string | undefined) => {
+    const sp = new URLSearchParams();
+    for (const [k, x] of Object.entries({ ...params, [param]: v })) if (x) sp.set(k, x);
+    const q = sp.toString();
+    return `${q ? `?${q}` : '?'}#${hash}`;
+  };
+  return (
+    <nav aria-label="Filter by status" className="flex flex-wrap gap-1 px-5 pt-3">
+      {options.map(([v, label]) => (
+        <Link
+          key={label}
+          href={href(v)}
+          aria-current={value === v ? 'page' : undefined}
+          className={`rounded-full px-3 py-1 text-xs font-semibold ${value === v ? 'bg-lime text-[#0b0b0c]' : 'text-white/60 hover:bg-white/[0.06] hover:text-white'}`}
+        >
+          {label}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
 export default async function PaymentsPage({ searchParams }: PageProps<'/payments'>) {
   const admin = await requireAdmin();
-  const page = num((await searchParams).page);
-  const [problems, allDisputes, webhooks] = await Promise.all([fetchPaymentProblems(), fetchDisputes(), fetchWebhooks(page)]);
-  const disputes = allDisputes.length ? allDisputes : problems.openDisputes;
+  const sp = await searchParams;
+  // The chargeback and webhook lists filter and page independently, each on its own params.
+  const dstatus = pickParam(sp.dstatus, disputeStatuses);
+  const wstatus = pickParam(sp.wstatus, webhookStatuses);
+  const dpage = num(sp.dpage);
+  const wpage = num(sp.wpage);
+  const [problems, disputes, webhooks] = await Promise.all([
+    fetchPaymentProblems(),
+    fetchDisputes({ status: dstatus, page: dpage }),
+    fetchWebhooks({ status: wstatus, page: wpage }),
+  ]);
+  const params = { dstatus, wstatus, dpage: dpage > 1 ? String(dpage) : undefined, wpage: wpage > 1 ? String(wpage) : undefined };
   const noRole = can(admin.role, 'payments.manage') ? undefined : 'Only finance and admins can do this.';
-  const openDisputes = Math.max(problems.openDisputes.length, disputes.filter((d) => d.status === 'open').length);
+  const openDisputes = Math.max(problems.openDisputes.length, dstatus === 'open' ? disputes.total : 0);
 
   const tiles = [
     { label: 'Chargebacks to answer', value: openDisputes, href: '#disputes' },
@@ -43,9 +80,16 @@ export default async function PaymentsPage({ searchParams }: PageProps<'/payment
         <Card>
           <div id="disputes" className="scroll-mt-6" />
           <CardHeader title="Chargebacks" action={<span className="text-xs text-muted-foreground">Unanswered ones are lost automatically at the deadline</span>} />
-          {disputes.length ? (
+          <StatusTabs
+            param="dstatus"
+            value={dstatus}
+            options={[[undefined, 'All'], ...disputeStatuses.map((v) => [v, disputeLabels[v]] as [string, string])]}
+            params={{ ...params, dpage: undefined }}
+            hash="disputes"
+          />
+          {disputes.items.length ? (
             <ul className="divide-y divide-white/[0.06]">
-              {disputes.map((d) => {
+              {disputes.items.map((d) => {
                 const hoursLeft = d.dueBy ? hoursUntil(d.dueBy) : undefined;
                 const amount = d.amount !== undefined ? formatNaira(d.amount) : 'the amount';
                 const orderLink = d.orderId ? <Link href={`/orders/${d.orderId}`} className="text-lime underline">order</Link> : 'order';
@@ -97,8 +141,9 @@ export default async function PaymentsPage({ searchParams }: PageProps<'/payment
               })}
             </ul>
           ) : (
-            <Empty title="No chargebacks" />
+            <Empty title={dstatus ? `No ${disputeLabels[dstatus].toLowerCase()} chargebacks` : 'No chargebacks'} />
           )}
+          <Pagination page={disputes.page} pages={disputes.pages} total={disputes.total} params={{ ...params, dpage: undefined }} pageParam="dpage" hash="disputes" />
         </Card>
 
         <Card>
@@ -106,6 +151,13 @@ export default async function PaymentsPage({ searchParams }: PageProps<'/payment
           <CardHeader
             title="Paystack webhooks"
             action={problems.failedWebhooks > 0 ? <span className="text-xs text-[#ff8a8a]">{problems.failedWebhooks} failed</span> : undefined}
+          />
+          <StatusTabs
+            param="wstatus"
+            value={wstatus}
+            options={[[undefined, 'All'], ['failed', 'Failed'], ['processed', 'Processed']]}
+            params={{ ...params, wpage: undefined }}
+            hash="webhooks"
           />
           {webhooks.items.length ? (
             <Table>
@@ -156,17 +208,48 @@ export default async function PaymentsPage({ searchParams }: PageProps<'/payment
               </TableBody>
             </Table>
           ) : (
-            <Empty title="No webhooks yet" />
+            <Empty title={wstatus === 'failed' ? 'No failed webhooks' : 'No webhooks yet'} />
           )}
-          <Pagination page={webhooks.page} pages={webhooks.pages} total={webhooks.total} params={{}} />
+          <Pagination page={webhooks.page} pages={webhooks.pages} total={webhooks.total} params={{ ...params, wpage: undefined }} pageParam="wpage" hash="webhooks" />
         </Card>
 
         <div className="grid gap-4 lg:grid-cols-2">
           <Card>
             <div id="stuck" className="scroll-mt-6" />
             <CardHeader title="Stuck checkouts" />
-            {/* GET /payments/problems sends a count only, so there's no list to act on here. */}
-            {problems.stuck ? (
+            {problems.stuckCheckouts.length ? (
+              <ul className="divide-y divide-white/[0.06]">
+                {problems.stuckCheckouts.map((c) => (
+                  <li key={c.id} className="flex flex-wrap items-start gap-3 px-5 py-3 text-sm">
+                    <div className="min-w-0 flex-1">
+                      <p className="flex flex-wrap items-center gap-2">
+                        {c.reference &&
+                          (c.orderId ? (
+                            <Link href={`/orders/${c.orderId}`} className="font-mono text-xs font-semibold hover:text-lime">{c.reference}</Link>
+                          ) : (
+                            <span className="font-mono text-xs font-semibold">{c.reference}</span>
+                          ))}
+                        {c.amount !== undefined && <span className="font-semibold">{formatNaira(c.amount)}</span>}
+                      </p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        {[c.buyerName ?? c.buyerEmail, c.eventTitle, c.startedAt && `started ${timeAgo(c.startedAt)}`].filter(Boolean).join(' · ')}
+                      </p>
+                    </div>
+                    <ActionDialog
+                      action={verifyPayment}
+                      fields={{ id: c.id }}
+                      tone="outline"
+                      label="Verify"
+                      title="Ask Paystack if this was paid?"
+                      description="If Paystack shows a successful charge, Velo issues the tickets and emails them to the buyer. If not, nothing changes."
+                      reason="none"
+                      confirmLabel="Check with Paystack"
+                      disabledReason={noRole}
+                    />
+                  </li>
+                ))}
+              </ul>
+            ) : problems.stuck ? (
               <div className="px-5 pb-5 text-sm">
                 <p>
                   <b className="text-white">{problems.stuck}</b> checkout{problems.stuck === 1 ? '' : 's'} started but never heard back from Paystack.

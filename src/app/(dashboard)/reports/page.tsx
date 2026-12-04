@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ActionDialog } from '@/components/action-dialog';
 import { Card, Empty, PageHeader, Pagination, Pill, Status, num, pickParam } from '@/components/ui-bits';
-import { timeAgo } from '@/lib/format';
+import { formatDateTime, timeAgo } from '@/lib/format';
 import { can } from '@/lib/permissions';
 import { closeReport } from '@/server/api-actions';
 import { fetchReports } from '@/server/api/reports';
@@ -73,12 +73,14 @@ export default async function ReportsPage({ searchParams }: PageProps<'/reports'
                     Reported by {r.reporterName ?? 'someone'}
                     {r.createdAt && <> · {timeAgo(r.createdAt)}</>}
                   </p>
-                  {r.resolution && (
+                  {r.status !== 'open' && (r.resolvedBy || r.closedAt) && (
                     <p className="mt-2 text-xs text-muted-foreground">
-                      {r.resolvedBy && <span className="font-semibold text-white/70">{r.resolvedBy}: </span>}
-                      {r.resolution}
+                      {r.status === 'dismissed' ? 'Dismissed' : 'Resolved'}
+                      {r.resolvedBy && <> by <span className="font-semibold text-white/70">{r.resolvedBy}</span></>}
+                      {r.closedAt && <span title={formatDateTime(r.closedAt)}> · {timeAgo(r.closedAt)}</span>}
                     </p>
                   )}
+                  {r.resolution && <p className="mt-1 text-xs text-white/70">{r.resolution}</p>}
                 </div>
                 {r.status === 'open' && (
                   <div className="flex shrink-0 gap-1.5">

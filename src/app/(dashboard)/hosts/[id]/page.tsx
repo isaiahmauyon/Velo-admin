@@ -31,6 +31,9 @@ export default async function HostPage({ params }: PageProps<'/hosts/[id]'>) {
   const ownerName = owner?.name ?? host.ownerName;
   const bank = host.bank ? `${host.bank.bankName}${host.bank.accountLast4 ? ` ••${host.bank.accountLast4}` : ''}` : undefined;
   const hasDocument = host.kyc !== 'unverified' || !!host.kycDocument;
+  // The events and payouts lists filter by the host's user id (`hostId`), not the profile id.
+  const hostUserId = owner?.id ?? host.userId;
+  const lastSeenAt = owner?.lastSeenAt ?? host.lastSeenAt;
 
   return (
     <>
@@ -98,7 +101,7 @@ export default async function HostPage({ params }: PageProps<'/hosts/[id]'>) {
       <div className="grid gap-4 lg:grid-cols-[1fr_340px]">
         <div className="space-y-4">
           <Card>
-            <CardHeader title="Payouts" />
+            <CardHeader title="Payouts" action={hostUserId && payouts.length > 0 && <Link href={`/payouts?hostId=${hostUserId}`} className="text-xs font-semibold text-lime hover:underline">In payouts</Link>} />
             {payouts.length ? (
               <Table>
                 <TableHeader>
@@ -122,7 +125,10 @@ export default async function HostPage({ params }: PageProps<'/hosts/[id]'>) {
                           )}
                           {p.bankLabel && <span className="block text-xs text-muted-foreground">{p.bankLabel}</span>}
                         </TableCell>
-                        <TableCell><Status value={p.status} /></TableCell>
+                        <TableCell>
+                          <Status value={p.status} />
+                          {(p.failureReason || p.holdReason) && <span className="mt-1 block max-w-56 text-xs text-muted-foreground">{p.failureReason ?? p.holdReason}</span>}
+                        </TableCell>
                         <TableCell className="whitespace-nowrap text-muted-foreground">{when ? formatDateTime(when) : '—'}</TableCell>
                         <TableCell className="text-right font-medium">{formatNaira(p.amount)}</TableCell>
                       </TableRow>
@@ -137,8 +143,17 @@ export default async function HostPage({ params }: PageProps<'/hosts/[id]'>) {
 
           {eventCount !== undefined && (
             <Card>
-              {/* GET /hosts/{id} gives a count, not the events, so link to the events list instead. */}
-              <CardHeader title={`Events (${eventCount})`} action={eventCount > 0 && <Link href={`/events?q=${encodeURIComponent(host.name)}`} className="text-xs font-semibold text-lime hover:underline">Find in events</Link>} />
+              {/* GET /hosts/{id} gives a count, not the events, so link to the filtered events list instead. */}
+              <CardHeader
+                title={`Events (${eventCount})`}
+                action={
+                  eventCount > 0 && (
+                    <Link href={hostUserId ? `/events?hostId=${hostUserId}` : `/events?q=${encodeURIComponent(host.name)}`} className="text-xs font-semibold text-lime hover:underline">
+                      See their events
+                    </Link>
+                  )
+                }
+              />
               {eventCount === 0 && <Empty title="No events yet" />}
             </Card>
           )}
@@ -149,6 +164,9 @@ export default async function HostPage({ params }: PageProps<'/hosts/[id]'>) {
           <Card className="px-5 py-2">
             <dl className="divide-y divide-white/[0.06]">
               <Field label="Email">{host.email ?? '—'}</Field>
+              {lastSeenAt && <Field label="Last seen">{timeAgo(lastSeenAt)}</Field>}
+              {owner?.orderCount !== undefined && <Field label="Orders as a buyer"><Link href={`/orders?userId=${owner.id}`} className="hover:text-lime">{owner.orderCount}</Link></Field>}
+              {owner?.spent !== undefined && <Field label="Spent as a buyer">{formatNaira(owner.spent)}</Field>}
               <Field label="Payout account">{bank ?? '—'}</Field>
               <Field label="Account name">{host.bank?.accountName ?? '—'}</Field>
               {host.balanceOwed !== undefined && <Field label="Owes Velo">{host.balanceOwed ? <span className="text-amber">{formatNaira(host.balanceOwed)}</span> : '—'}</Field>}
@@ -187,13 +205,15 @@ export default async function HostPage({ params }: PageProps<'/hosts/[id]'>) {
                 {[...bankHistory].reverse().map((b, i) => (
                   <li key={`${b.at ?? ''}-${i}`} className="px-5 py-3 text-sm">
                     <p className="font-medium">{b.from ? <>{b.from} → {b.to}</> : <>Added {b.to}</>}</p>
-                    <p className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+                    {b.accountName && <p className="text-xs text-muted-foreground">{b.accountName}</p>}
+                    <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                       {b.at && formatDateTime(b.at)}
                       {!b.confirmed ? (
                         <Pill tone="amber">Not confirmed</Pill>
                       ) : (
-                        <Pill tone="gray">{b.method === 'otp' ? 'Confirmed by code' : b.method === 'support' ? 'Confirmed by support' : 'Confirmed'}</Pill>
+                        <Pill tone="gray">{b.method === 'otp' ? 'Confirmed by code' : b.method === 'support' ? `Confirmed by ${b.confirmedBy ?? 'support'}` : 'Confirmed'}</Pill>
                       )}
+                      {b.confirmed && b.confirmedAt && b.confirmedAt !== b.at && <span>{formatDateTime(b.confirmedAt)}</span>}
                     </p>
                   </li>
                 ))}

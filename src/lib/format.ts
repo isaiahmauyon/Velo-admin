@@ -48,3 +48,6 @@ const monthFmt = new Intl.DateTimeFormat('en-GB', { month: 'short', year: 'numer
 export const formatDayShort = (iso: string) => dayShortFmt.format(new Date(iso));
 /** "Dec 2026" */
 export const formatMonth = (iso: string) => monthFmt.format(new Date(iso));
+
+/** True once the date has passed. */
+export const isPast = (iso: string, now = Date.now()) => new Date(iso).getTime() <= now;

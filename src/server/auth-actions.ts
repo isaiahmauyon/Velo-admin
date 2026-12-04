@@ -92,7 +92,7 @@ export async function signIn(prev: SignInState, form: FormData): Promise<SignInS
   return {
     step: 'password',
     email,
-    error: 'Your account doesn’t have two-step verification set up, so it can’t sign in here yet. Ask the backend team to enrol an authenticator app.',
+    error: 'Your account doesn’t have an authenticator app set up yet. Open the invite link from your email to finish setting up, or ask an Admin to reset your authenticator from the Staff page.',
   };
 }
 
@@ -108,4 +108,70 @@ export async function signOut() {
   }
   await clearSession();
   redirect('/sign-in');
+}
+
+// ---------- Staff invites ----------
+
+/** `EnrolmentResult` from accepting an invite: the TOTP secret to add to an authenticator app. */
+export type Enrolment = { secret?: string; otpauthUri?: string; qrCode?: string; issuer?: string; accountName?: string };
+
+/** Where the invite form is. `enrolment` is kept across a wrong code so the QR stays on screen. */
+export type InviteState = { step: 'password' | 'code'; enrolment?: Enrolment; error?: string };
+
+/** A QR image the backend sent, as a data URL: either one already, or bare base64 PNG. */
+function qrDataUrl(v: unknown): string | undefined {
+  if (typeof v !== 'string' || !v.trim()) return undefined;
+  const t = v.trim();
+  if (/^data:image\/(png|svg\+xml|jpeg|gif|webp);base64,/i.test(t)) return t;
+  return /^[A-Za-z0-9+/=\s]+$/.test(t) ? `data:image/png;base64,${t.replace(/\s+/g, '')}` : undefined;
+}
+
+const MIN_PASSWORD = 8;
+
+/**
+ * Accepting a staff invite (or an authenticator reset), driven by the form's `intent`:
+ * - `password`: new password → `POST /admin/v1/auth/invite/accept { token, password }` → TOTP secret.
+ * - `code`: the first 6-digit code → `POST /admin/v1/auth/invite/confirm { token, code }` → staff
+ *   session, stored like a normal sign-in, then on to the overview.
+ * The token goes in the body rather than the path so it stays out of request logs.
+ */
+export async function acceptInvite(prev: InviteState, form: FormData): Promise<InviteState> {
+  const token = field(form, 'token');
+  if (!token) return { ...prev, error: 'This invite link is incomplete. Open it again from your email.' };
+
+  if (field(form, 'intent') === 'code') {
+    const code = field(form, 'code').replace(/\s+/g, '');
+    if (!/^\d{6}$/.test(code)) return { ...prev, step: 'code', error: 'Enter the 6-digit code your authenticator app shows for Velo.' };
+    try {
+      const error = await startSession(await apiRequest<SessionResult>('/admin/v1/auth/invite/confirm', { body: { token, code } }));
+      // Set up worked but the session couldn't start (e.g. a role this console doesn't know): sign in later.
+      if (error) return { ...prev, step: 'code', error: `${error} Your authenticator is set up, so you can sign in once that’s fixed.` };
+    } catch (e) {
+      return { ...prev, step: 'code', error: errorMessage(e) };
+    }
+    await clearChallenge();
+    redirect('/');
+  }
+
+  const password = String(form.get('password') ?? '');
+  const confirm = String(form.get('confirm') ?? '');
+  if (password.length < MIN_PASSWORD) return { step: 'password', error: `Use at least ${MIN_PASSWORD} characters.` };
+  if (password !== confirm) return { step: 'password', error: 'The two passwords don’t match.' };
+  let result: Enrolment & { qrCode?: unknown };
+  try {
+    result = (await apiRequest<Enrolment>('/admin/v1/auth/invite/accept', { body: { token, password } })) ?? {};
+  } catch (e) {
+    return { step: 'password', error: errorMessage(e) };
+  }
+  if (!result.secret && !result.otpauthUri) return { step: 'password', error: 'The server didn’t send an authenticator key. Try again, or ask an Admin to resend the invite.' };
+  return {
+    step: 'code',
+    enrolment: {
+      secret: result.secret,
+      otpauthUri: result.otpauthUri?.startsWith('otpauth://') ? result.otpauthUri : undefined,
+      qrCode: qrDataUrl(result.qrCode),
+      issuer: result.issuer,
+      accountName: result.accountName,
+    },
+  };
 }

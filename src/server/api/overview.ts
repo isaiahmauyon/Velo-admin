@@ -3,21 +3,35 @@ import { cache } from 'react';
 import { unstable_rethrow } from 'next/navigation';
 import type { AuditEntry } from '../types';
 import { adminFetch, apiRequest } from './client';
-import { fromApiMoney } from './money';
-import { list, n, obj, s, type Raw } from './raw';
+import { fromNaira } from './money';
+import { list, n, obj, pickKobo, pickNum, pickStr, s, type Raw } from './raw';
 
 // Dashboard data: GET /admin/v1/overview and GET /admin/v1/attention (guide §4.2).
 
 export type OverviewRange = '7' | '30' | '90' | '365' | 'custom';
 export type OverviewFilter = { range?: OverviewRange; from?: string; to?: string; city?: string; category?: string; metric?: 'revenue' | 'tickets' };
 
-/** Counts of things waiting for staff. Same keys as the sidebar badges. */
-export type Attention = { events: number; reports: number; hosts: number; orders: number; payouts: number; payments: number; privacy: number; content: number };
+/**
+ * Counts of things waiting for staff. Same keys as the sidebar badges. `payouts` is failed plus held;
+ * the overview also splits it into `payoutsFailed` / `payoutsHeld` (undefined when not sent).
+ */
+export type Attention = {
+  events: number;
+  reports: number;
+  hosts: number;
+  orders: number;
+  payouts: number;
+  payments: number;
+  privacy: number;
+  content: number;
+  payoutsFailed?: number;
+  payoutsHeld?: number;
+};
 const ATTENTION_KEYS: (keyof Attention)[] = ['events', 'reports', 'hosts', 'orders', 'payouts', 'payments', 'privacy', 'content'];
 
 export type Overview = {
   period: { start: string; end: string; days: number; custom: boolean; unit?: 'day' | 'week' | 'month'; today: string };
-  /** Money is whole naira here (converted from the API). */
+  /** Money is whole naira. The headline numbers arrive in naira; the `…Kobo` fields below are converted. */
   gmv: number;
   commission: number;
   tickets: number;
@@ -28,7 +42,7 @@ export type Overview = {
   pendingPayouts: number;
   recentAudit: Pick<AuditEntry, 'id' | 'at' | 'adminName' | 'action' | 'targetLabel' | 'detail'>[];
   attention: Attention;
-  // Not sent by the backend yet. The dashboard hides each section until they arrive in this shape.
+  // Added in the December 2026 pass. Each stays undefined (and its section hidden) when not sent.
   change?: { gmv: number | null; commission: number | null; tickets: number | null; avgOrder: number | null };
   series?: { start: string; end: string; revenue: number; tickets: number }[];
   byCity?: { label: string; value: number }[];
@@ -43,7 +57,10 @@ const lagosToday = () => new Date(Date.now() + 3_600_000).toISOString().slice(0,
 
 export function toAttention(raw: unknown): Attention {
   const r = obj(raw);
-  return Object.fromEntries(ATTENTION_KEYS.map((k) => [k, n(r[k])])) as Attention;
+  const counts = Object.fromEntries(ATTENTION_KEYS.map((k) => [k, n(r[k])])) as Attention;
+  const failed = pickNum(r, 'payoutsFailed');
+  const held = pickNum(r, 'payoutsHeld');
+  return failed === undefined && held === undefined ? counts : { ...counts, payoutsFailed: failed ?? 0, payoutsHeld: held ?? 0 };
 }
 
 function toPeriod(raw: unknown, f: OverviewFilter): Overview['period'] {
@@ -68,9 +85,33 @@ function optionalChange(raw: unknown): Overview['change'] {
   return { gmv: pick(c.gmv), commission: pick(c.commission), tickets: pick(c.tickets), avgOrder: pick(c.avgOrder) };
 }
 
-function optionalBreakdown(raw: unknown): Overview['byCity'] {
+// The new overview money fields all end in `Kobo`. Their exact names aren't published (overview is
+// `Map<String,Object>` in openapi), so each read tries the likely `…Kobo` names, and only those: an
+// unsuffixed `revenue` / `value` would be ambiguous between naira and kobo.
+const REVENUE_KOBO = ['revenueKobo', 'gmvKobo', 'salesKobo', 'grossKobo', 'valueKobo', 'amountKobo'];
+
+/** `byCity` / `byCategory` rows: `{ label | city | category, revenueKobo }`. */
+function optionalBreakdown(raw: unknown, labelKey: 'city' | 'category'): Overview['byCity'] {
   if (!Array.isArray(raw)) return undefined;
-  return list(raw).map((r) => ({ label: s(r.label), value: fromApiMoney(r.value) })).filter((r) => r.label);
+  return list(raw)
+    .map((r) => ({ label: pickStr(r, 'label', labelKey, 'name') ?? '', value: pickKobo(r, ...REVENUE_KOBO) ?? 0 }))
+    .filter((r) => r.label);
+}
+
+/** `topEvents` rows: `{ event: { id, title, hostName, city }, revenueKobo, tickets }`, or the same keys flat. */
+function optionalTopEvents(raw: unknown): Overview['topEvents'] {
+  if (!Array.isArray(raw)) return undefined;
+  return list(raw)
+    .map((t) => {
+      const e = Object.keys(obj(t.event)).length ? obj(t.event) : t;
+      const id = pickStr(e, 'id', 'eventId') ?? pickStr(t, 'eventId') ?? '';
+      return {
+        event: { id, title: pickStr(e, 'title', 'eventTitle') ?? 'Untitled event', hostName: pickStr(e, 'hostName') ?? '', city: pickStr(e, 'city') ?? '' },
+        revenue: pickKobo(t, ...REVENUE_KOBO) ?? 0,
+        tickets: pickNum(t, 'tickets', 'sold', 'ticketsSold') ?? 0,
+      };
+    })
+    .filter((t) => t.event.id);
 }
 
 /** `GET /admin/v1/overview` with the dashboard's filters passed straight through. */
@@ -89,14 +130,15 @@ export async function fetchOverview(f: OverviewFilter): Promise<Overview> {
   );
   return {
     period: toPeriod(raw.period, f),
-    gmv: fromApiMoney(raw.gmv),
-    commission: fromApiMoney(raw.commission),
+    // Naira, not kobo (the only naira amounts in the admin API).
+    gmv: fromNaira(raw.gmv),
+    commission: fromNaira(raw.commission),
     tickets: n(raw.tickets),
     orders: n(raw.orders),
-    avgOrder: fromApiMoney(raw.avgOrder),
+    avgOrder: fromNaira(raw.avgOrder),
     newUsers: n(raw.newUsers),
     liveEvents: n(raw.liveEvents),
-    pendingPayouts: fromApiMoney(raw.pendingPayouts),
+    pendingPayouts: fromNaira(raw.pendingPayouts),
     recentAudit: list(raw.recentAudit).map((a) => ({
       id: s(a.id),
       at: s(a.at),
@@ -108,16 +150,13 @@ export async function fetchOverview(f: OverviewFilter): Promise<Overview> {
     attention: toAttention(raw.attention),
     change: optionalChange(raw.change),
     series: Array.isArray(raw.series)
-      ? list(raw.series).map((p) => ({ start: s(p.start), end: s(p.end), revenue: fromApiMoney(p.revenue), tickets: n(p.tickets) }))
+      ? list(raw.series)
+          .map((p) => ({ start: s(p.start), end: s(p.end), revenue: pickKobo(p, ...REVENUE_KOBO) ?? 0, tickets: pickNum(p, 'tickets', 'sold') ?? 0 }))
+          .filter((p) => p.start && p.end)
       : undefined,
-    byCity: optionalBreakdown(raw.byCity),
-    byCategory: optionalBreakdown(raw.byCategory),
-    topEvents: Array.isArray(raw.topEvents)
-      ? list(raw.topEvents).map((t) => {
-          const e = obj(t.event);
-          return { event: { id: s(e.id), title: s(e.title), hostName: s(e.hostName), city: s(e.city) }, revenue: fromApiMoney(t.revenue), tickets: n(t.tickets) };
-        })
-      : undefined,
+    byCity: optionalBreakdown(raw.byCity, 'city'),
+    byCategory: optionalBreakdown(raw.byCategory, 'category'),
+    topEvents: optionalTopEvents(raw.topEvents),
   };
 }
 

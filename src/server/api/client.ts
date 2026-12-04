@@ -4,7 +4,7 @@ import { API_TIMEOUT_MS, API_URL } from './config';
 import { ApiError } from './errors';
 import { clearSession, getSessionToken } from '../session';
 
-type Query = Record<string, string | number | boolean | undefined | null>;
+export type Query = Record<string, string | number | boolean | undefined | null>;
 
 export type RequestOptions = {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -65,6 +65,40 @@ export async function apiRequest<T>(path: string, opts: RequestOptions & { token
     throw new ApiError(res.status, json?.code ?? `HTTP_${res.status}`, json?.message || `Request failed (${res.status}).`, json?.fields);
   }
   return json?.data as T;
+}
+
+/**
+ * A staff GET whose reply isn't the JSON envelope (the CSV exports). Returns the backend's Response
+ * so a route handler can stream its body straight through. Failures throw ApiError like apiRequest;
+ * with no session or a 401 it returns null, and the caller answers 401 (a download can't redirect).
+ */
+export async function adminDownload(path: string, query?: Query, accept = 'text/csv'): Promise<Response | null> {
+  const token = await getSessionToken();
+  if (!token) return null;
+  let res: Response;
+  try {
+    res = await fetch(url(path, query), {
+      headers: { Accept: `${accept}, application/json`, Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+      // Exports can be big; allow longer than a normal call.
+      signal: AbortSignal.timeout(API_TIMEOUT_MS * 4),
+    });
+  } catch (e) {
+    const timedOut = e instanceof Error && (e.name === 'TimeoutError' || e.name === 'AbortError');
+    throw new ApiError(timedOut ? 504 : 0, timedOut ? 'TIMEOUT' : 'UNREACHABLE', WAKING);
+  }
+  if (res.status === 401) return null;
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    let json: Envelope<unknown> | undefined;
+    try {
+      json = text ? (JSON.parse(text) as Envelope<unknown>) : undefined;
+    } catch {
+      // HTML from Render's proxy while the service starts.
+    }
+    throw new ApiError(res.status, json?.code ?? `HTTP_${res.status}`, json?.message || (res.status >= 502 ? WAKING : `Export failed (${res.status}).`));
+  }
+  return res;
 }
 
 /**

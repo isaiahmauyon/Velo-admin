@@ -24,6 +24,7 @@ export default async function HostsPage({ searchParams }: PageProps<'/hosts'>) {
   const showEvents = result.items.some((h) => h.events !== undefined);
   const showGross = result.items.some((h) => h.gross !== undefined);
   const showOwed = result.items.some((h) => h.balanceOwed);
+  const showLastSeen = result.items.some((h) => h.lastSeenAt);
 
   return (
     <>
@@ -44,6 +45,7 @@ export default async function HostsPage({ searchParams }: PageProps<'/hosts'>) {
                 {showEvents && <TableHead className="text-right">Events</TableHead>}
                 {showGross && <TableHead className="text-right">Ticket sales</TableHead>}
                 {showOwed && <TableHead className="text-right">Owes Velo</TableHead>}
+                {showLastSeen && <TableHead>Last seen</TableHead>}
                 <TableHead className="text-right">Review</TableHead>
               </tr>
             </TableHeader>
@@ -76,6 +78,7 @@ export default async function HostsPage({ searchParams }: PageProps<'/hosts'>) {
                     {showEvents && <TableCell className="text-right">{h.events ?? '—'}</TableCell>}
                     {showGross && <TableCell className="text-right">{h.gross !== undefined ? formatNaira(h.gross) : '—'}</TableCell>}
                     {showOwed && <TableCell className="text-right">{h.balanceOwed ? <span className="text-amber">{formatNaira(h.balanceOwed)}</span> : '—'}</TableCell>}
+                    {showLastSeen && <TableCell className="whitespace-nowrap text-muted-foreground">{h.lastSeenAt ? timeAgo(h.lastSeenAt) : '—'}</TableCell>}
                     <TableCell className="text-right">
                       {h.kyc === 'pending' ? (
                         <span className="inline-flex gap-1.5">

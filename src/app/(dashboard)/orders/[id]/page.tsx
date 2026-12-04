@@ -29,7 +29,7 @@ export default async function OrderPage({ params }: PageProps<'/orders/[id]'>) {
   const data = await fetchOrder((await params).id);
   if (!data) notFound();
   const { order, tickets, scans, disputes } = data;
-  const [notes, mail] = await Promise.all([fetchNotes('order', order.id), fetchOrderEmails(order.reference, order.buyerEmail)]);
+  const [notes, mail] = await Promise.all([fetchNotes('order', order.id), fetchOrderEmails(order.id, order.buyerEmail)]);
   const support = can(admin.role, 'orders.support') ? undefined : 'Your role can’t do this.';
   const refund = can(admin.role, 'orders.refund') ? undefined : 'Only finance and admins can refund.';
   const payments = can(admin.role, 'payments.manage') ? undefined : 'Only finance and admins can do this.';
@@ -275,7 +275,7 @@ export default async function OrderPage({ params }: PageProps<'/orders/[id]'>) {
             </Card>
           )}
           <NotesCard admin={admin} notes={notes} targetType="order" targetId={order.id} save={addNote} />
-          {mail && <EmailsCard admin={admin} emails={mail.emails} suppressed={mail.suppressed} unblock={unblockEmail} viewAllHref={`/emails?q=${encodeURIComponent(order.reference)}`} />}
+          {mail && <EmailsCard admin={admin} emails={mail.emails} suppressed={mail.suppressed} unblock={unblockEmail} viewAllHref={`/emails?orderId=${order.id}`} />}
         </div>
       </div>
     </>

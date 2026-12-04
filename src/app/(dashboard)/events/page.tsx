@@ -1,10 +1,11 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Star1 } from 'iconsax-reactjs';
-import { Card, Empty, Filters, PageHeader, Pagination, Status, num, pickParam, str } from '@/components/ui-bits';
+import { ActiveFilters, Card, Empty, Filters, PageHeader, Pagination, Status, num, pickParam, str } from '@/components/ui-bits';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { formatDate, formatNaira } from '@/lib/format';
 import { fetchEvents } from '@/server/api/events';
+import { isUuid } from '@/server/api/raw';
 
 export const metadata: Metadata = { title: 'Events' };
 
@@ -14,10 +15,13 @@ export default async function EventsPage({ searchParams }: PageProps<'/events'>)
   const sp = await searchParams;
   const q = str(sp.q);
   const status = pickParam(sp.status, statuses);
-  const result = await fetchEvents({ q, status, page: num(sp.page) });
-  // EventSummary doesn't include sales yet; the columns appear once the backend sends them.
-  const showSold = result.items.some((e) => e.sold !== undefined);
-  const showGross = result.items.some((e) => e.gross !== undefined);
+  // `hostId` comes from the host page's link (the host's user id); `from` is a day, YYYY-MM-DD.
+  const hostId = isUuid(str(sp.hostId)) ? str(sp.hostId) : undefined;
+  const fromParam = str(sp.from);
+  const from = fromParam && /^\d{4}-\d{2}-\d{2}$/.test(fromParam) ? fromParam : undefined;
+  const filters = { q, status, hostId, from };
+  const result = await fetchEvents({ ...filters, page: num(sp.page) });
+  const hostName = hostId ? result.items.find((e) => e.hostId === hostId)?.hostName : undefined;
 
   return (
     <>
@@ -25,6 +29,7 @@ export default async function EventsPage({ searchParams }: PageProps<'/events'>)
       <Filters
         q={q}
         placeholder="Search by event, host or city"
+        hidden={{ hostId }}
         selects={[
           {
             name: 'status',
@@ -33,7 +38,13 @@ export default async function EventsPage({ searchParams }: PageProps<'/events'>)
             options: [['in_review', 'In review'], ['published', 'Live'], ['live', 'Happening now'], ['scheduled', 'Scheduled'], ['featured', 'Featured'], ['draft', 'Draft'], ['suspended', 'Suspended'], ['ended', 'Ended'], ['cancelled', 'Cancelled']],
           },
         ]}
-      />
+      >
+        <label className="flex h-10 items-center gap-2 rounded-xl border border-input bg-[#111113] px-3 text-sm">
+          <span className="text-muted-foreground">Starting from</span>
+          <input type="date" name="from" defaultValue={from} className="bg-transparent outline-none [color-scheme:dark]" />
+        </label>
+      </Filters>
+      <ActiveFilters params={filters} chips={[{ name: 'hostId', label: <>Host: <span className="font-semibold">{hostName ?? 'one host'}</span></> }]} />
       <Card>
         {result.items.length ? (
           <Table>
@@ -42,8 +53,9 @@ export default async function EventsPage({ searchParams }: PageProps<'/events'>)
                 <TableHead>Event</TableHead>
                 <TableHead>Date</TableHead>
                 <TableHead>Status</TableHead>
-                {showSold && <TableHead className="text-right">Sold</TableHead>}
-                {showGross && <TableHead className="text-right">Ticket sales</TableHead>}
+                <TableHead className="text-right">Sold</TableHead>
+                <TableHead className="text-right">Ticket sales</TableHead>
+                <TableHead className="text-right">Velo</TableHead>
               </tr>
             </TableHeader>
             <TableBody>
@@ -60,13 +72,13 @@ export default async function EventsPage({ searchParams }: PageProps<'/events'>)
                   <TableCell>
                     <Status value={e.status} />
                   </TableCell>
-                  {showSold && (
-                    <TableCell className="text-right">
-                      {e.sold ?? '—'}
-                      {e.capacity !== undefined && <span className="text-muted-foreground">/{e.capacity}</span>}
-                    </TableCell>
-                  )}
-                  {showGross && <TableCell className="text-right font-medium">{e.gross !== undefined ? formatNaira(e.gross) : '—'}</TableCell>}
+                  <TableCell className="whitespace-nowrap text-right tabular-nums">
+                    {e.sold ?? '—'}
+                    {/* Capacity is null for events without a cap. */}
+                    {e.capacity ? <span className="text-muted-foreground"> / {e.capacity}</span> : null}
+                  </TableCell>
+                  <TableCell className="text-right font-medium tabular-nums">{e.gross !== undefined ? formatNaira(e.gross) : '—'}</TableCell>
+                  <TableCell className="text-right tabular-nums text-muted-foreground">{e.commission !== undefined ? formatNaira(e.commission) : '—'}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -74,7 +86,7 @@ export default async function EventsPage({ searchParams }: PageProps<'/events'>)
         ) : (
           <Empty title="No events match">Try a different search or status.</Empty>
         )}
-        <Pagination page={result.page} pages={result.pages} total={result.total} params={{ q, status }} />
+        <Pagination page={result.page} pages={result.pages} total={result.total} params={filters} />
       </Card>
     </>
   );

@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ActionDialog } from '@/components/action-dialog';
-import { Card, Empty, PageHeader, Pill, Status } from '@/components/ui-bits';
+import { Card, Empty, Filters, PageHeader, Pagination, Pill, Status, num, pickParam } from '@/components/ui-bits';
 import { formatDate, hoursUntil, timeAgo } from '@/lib/format';
 import { can } from '@/lib/permissions';
 import { completePrivacyRequest } from '@/server/api-actions';
@@ -10,9 +10,13 @@ import { requireAdmin } from '@/server/auth';
 
 export const metadata: Metadata = { title: 'Privacy requests' };
 
-export default async function PrivacyPage() {
+export default async function PrivacyPage({ searchParams }: PageProps<'/privacy'>) {
   const admin = await requireAdmin();
-  const requests = await fetchPrivacyRequests();
+  const sp = await searchParams;
+  const status = pickParam(sp.status, ['pending', 'completed', 'rejected'] as const);
+  const kind = pickParam(sp.kind, ['export', 'delete'] as const);
+  const result = await fetchPrivacyRequests({ status, kind, page: num(sp.page) });
+  const requests = result.items;
   const noRole = can(admin.role, 'privacy.handle') ? undefined : 'Only support and admins handle these.';
 
   return (
@@ -20,6 +24,12 @@ export default async function PrivacyPage() {
       <PageHeader
         title="Privacy requests"
         description="People asking for a copy of their data, or for their account to be deleted. The Nigeria Data Protection Act gives Velo 30 days to answer. Check it’s really them (reply from the email on the account) before you act."
+      />
+      <Filters
+        selects={[
+          { name: 'status', value: status, label: 'Status', options: [['pending', 'Open'], ['completed', 'Done'], ['rejected', 'Rejected']] },
+          { name: 'kind', value: kind, label: 'Type', options: [['export', 'Copy of data'], ['delete', 'Delete account']] },
+        ]}
       />
       <Card>
         {requests.length ? (
@@ -89,8 +99,9 @@ export default async function PrivacyPage() {
             })}
           </ul>
         ) : (
-          <Empty title="No privacy requests" />
+          <Empty title={status === 'pending' ? 'No open privacy requests' : 'No privacy requests'} />
         )}
+        <Pagination page={result.page} pages={result.pages} total={result.total} params={{ status, kind }} />
       </Card>
     </>
   );

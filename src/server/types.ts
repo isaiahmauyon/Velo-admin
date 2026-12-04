@@ -10,9 +10,10 @@ export type Admin = {
   role: AdminRole;
   status: 'active' | 'invited' | 'disabled';
   lastSignInAt?: string;
-  /** Not in the backend's AdminProfile yet; shown when it arrives. */
+  /** Name of the admin who sent the invite. */
   invitedBy?: string;
-  /** Not in the backend's AdminProfile yet; shown when it arrives. */
+  /** When an unaccepted invite (or an authenticator reset) stops working. */
+  inviteExpiresAt?: string;
   createdAt?: string;
 };
 

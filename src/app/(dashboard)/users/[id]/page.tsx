@@ -2,11 +2,13 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ActionDialog } from '@/components/action-dialog';
 import { EmailsCard, NotesCard } from '@/components/staff-panels';
-import { Card, CardHeader, Field, PageHeader, Status } from '@/components/ui-bits';
-import { formatDate, formatNaira, timeAgo } from '@/lib/format';
+import { Card, CardHeader, Empty, Field, PageHeader, Status } from '@/components/ui-bits';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { formatDate, formatDateTime, formatNaira, timeAgo } from '@/lib/format';
 import { can } from '@/lib/permissions';
 import { addNote, reactivateUser, suspendUser, unblockEmail } from '@/server/api-actions';
-import { fetchEmailsTo, fetchNotes } from '@/server/api/staff-panels';
+import { fetchUserOrders } from '@/server/api/orders';
+import { fetchNotes, fetchUserEmails } from '@/server/api/staff-panels';
 import { fetchUser } from '@/server/api/users';
 import { requireAdmin } from '@/server/auth';
 
@@ -20,9 +22,9 @@ export default async function UserPage({ params }: PageProps<'/users/[id]'>) {
   const data = await fetchUser((await params).id);
   if (!data) notFound();
   const { user, host, reports } = data;
-  const [notes, mail] = await Promise.all([fetchNotes('user', user.id), fetchEmailsTo(user.email)]);
+  const [notes, mail, orders] = await Promise.all([fetchNotes('user', user.id), fetchUserEmails(user.id, user.email), fetchUserOrders(user.id).catch(() => null)]);
   const allowed = can(admin.role, 'users.suspend');
-  // Order history isn't part of GET /users/{id}, so this page doesn't list orders.
+  const ordersHref = `/orders?userId=${user.id}`;
 
   return (
     <>
@@ -62,8 +64,54 @@ export default async function UserPage({ params }: PageProps<'/users/[id]'>) {
 
       <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
         <div className="space-y-4">
+          <Card>
+            <CardHeader
+              title={orders ? `Orders (${orders.total})` : 'Orders'}
+              action={orders && orders.total > 0 && <Link href={ordersHref} className="text-xs font-semibold text-lime hover:underline">All orders</Link>}
+            />
+            {!orders ? (
+              <Empty title="Couldn’t load orders">Refresh the page to try again.</Empty>
+            ) : orders.items.length ? (
+              <Table>
+                <TableHeader>
+                  <tr>
+                    <TableHead>Order</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="text-right">Total</TableHead>
+                  </tr>
+                </TableHeader>
+                <TableBody>
+                  {orders.items.map((o) => (
+                    <TableRow key={o.id}>
+                      <TableCell>
+                        <Link href={`/orders/${o.id}`} className="font-mono text-xs font-semibold hover:text-lime">{o.reference}</Link>
+                        {o.eventTitle &&
+                          (o.eventId ? (
+                            <Link href={`/events/${o.eventId}`} className="block max-w-72 truncate text-xs text-muted-foreground hover:text-lime">{o.eventTitle}</Link>
+                          ) : (
+                            <span className="block max-w-72 truncate text-xs text-muted-foreground">{o.eventTitle}</span>
+                          ))}
+                        <span className="block text-xs text-muted-foreground">
+                          {[o.createdAt && formatDateTime(o.createdAt), o.quantity !== undefined && `${o.quantity}×`].filter(Boolean).join(' · ')}
+                        </span>
+                      </TableCell>
+                      <TableCell><Status value={o.status} /></TableCell>
+                      <TableCell className="text-right tabular-nums">{o.total !== undefined ? formatNaira(o.total) : '—'}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            ) : (
+              <Empty title="No orders yet" />
+            )}
+            {orders && orders.total > orders.items.length && (
+              <p className="border-t border-white/[0.06] px-5 py-3 text-xs text-muted-foreground">
+                Showing the latest {orders.items.length}. <Link href={ordersHref} className="font-semibold text-lime hover:underline">See all {orders.total}</Link>
+              </p>
+            )}
+          </Card>
           <NotesCard admin={admin} notes={notes} targetType="user" targetId={user.id} save={addNote} />
-          {mail && <EmailsCard admin={admin} emails={mail.emails} suppressed={mail.suppressed} unblock={unblockEmail} viewAllHref={`/emails?q=${encodeURIComponent(user.email)}`} />}
+          {mail && <EmailsCard admin={admin} emails={mail.emails} suppressed={mail.suppressed} unblock={unblockEmail} viewAllHref={`/emails?userId=${user.id}`} />}
         </div>
 
         <div className="space-y-4">
@@ -74,6 +122,7 @@ export default async function UserPage({ params }: PageProps<'/users/[id]'>) {
               {user.city && <Field label="City">{user.city}</Field>}
               {user.createdAt && <Field label="Joined">{formatDate(user.createdAt)}</Field>}
               {user.lastSeenAt && <Field label="Last seen">{timeAgo(user.lastSeenAt)}</Field>}
+              {user.orderCount !== undefined && <Field label="Orders"><Link href={ordersHref} className="hover:text-lime">{user.orderCount}</Link></Field>}
               {user.ticketsBought !== undefined && <Field label="Tickets bought">{user.ticketsBought}</Field>}
               {user.spent !== undefined && <Field label="Total spent">{formatNaira(user.spent)}</Field>}
               {host && <Field label="Hosts as"><Link href={`/hosts?q=${encodeURIComponent(host.name)}`} className="hover:text-lime">{host.name}</Link></Field>}

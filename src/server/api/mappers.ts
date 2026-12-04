@@ -1,8 +1,8 @@
 import 'server-only';
 import type { Admin, AuditEntry, EmailKind, EmailLog, KycStatus, Note, SuppressedAddress } from '../types';
 import { toAdmin } from './admin-profile';
-import { fromApiMoney } from './money';
-import { enumValue, list, n, obj, personName, pickBool, pickMoney, pickNum, pickStr, type Raw } from './raw';
+import { fromKobo } from './money';
+import { enumValue, list, n, obj, personName, pickBool, pickKobo, pickNum, pickStr, type Raw } from './raw';
 
 // Every mapper from backend payloads to the shapes the events, users and hosts pages render.
 //
@@ -16,6 +16,9 @@ import { enumValue, list, n, obj, personName, pickBool, pickMoney, pickNum, pick
 
 export type EventView = {
   id: string;
+  /** free | paid | … as sent (lower case). */
+  ticketMode?: string;
+  endsAt?: string;
   title: string;
   slug?: string;
   /** Lower case EventStatus: draft, scheduled, in_review, published, live, suspended, ended, cancelled. */
@@ -38,7 +41,11 @@ export type EventView = {
   createdAt?: string;
 };
 
-/** `EventSummary` `{ id, title, slug, status, featured, city, category, startsAt, hostName }`, or a full `Event`. */
+/**
+ * `AdminEventSummary` `{ id, title, slug, status, featured, city, category, ticketMode, startsAt,
+ * endsAt, createdAt, hostId, hostName, sold, capacity, grossKobo, commissionKobo }`, or a full
+ * `Event` (nested in an order), hence the extra keys.
+ */
 export function toEvent(raw: unknown): EventView | null {
   const r = obj(raw);
   const id = pickStr(r, 'id');
@@ -53,13 +60,15 @@ export function toEvent(raw: unknown): EventView | null {
     city: pickStr(r, 'city'),
     category: pickStr(r, 'category', 'categoryLabel', 'topic'),
     startsAt: pickStr(r, 'startsAt', 'startAt', 'start', 'startDate'),
+    endsAt: pickStr(r, 'endsAt'),
+    ticketMode: enumValue(r.ticketMode),
     venue: pickStr(r, 'venue', 'venueName'),
     hostId: pickStr(r, 'hostId', 'organizerId') ?? pickStr(organizer, 'id'),
     hostName: pickStr(r, 'hostName', 'organizerName') ?? personName(organizer),
     capacity: pickNum(r, 'capacity'),
     sold: pickNum(r, 'sold', 'ticketsSold'),
-    gross: pickMoney(r, 'grossKobo', 'gross', 'salesKobo', 'revenueKobo'),
-    commission: pickMoney(r, 'commissionKobo', 'commission'),
+    gross: pickKobo(r, 'grossKobo'),
+    commission: pickKobo(r, 'commissionKobo'),
     suspendedReason: pickStr(r, 'suspendedReason', 'suspensionReason'),
     reviewNote: pickStr(r, 'reviewNote'),
     cancelledReason: pickStr(r, 'cancelledReason', 'cancellationReason', 'cancelReason'),
@@ -96,14 +105,14 @@ export function toEventDetail(raw: unknown): EventDetail | null {
 
 export type CancelPreview = { refundOrders: number; refundAmount: number; tickets: number; clawback: number; freeOrders?: number };
 
-/** `GET /events/{id}/cancel-preview` → `{ refundOrders, refundAmount, tickets, clawback }` (amounts assumed kobo). */
+/** `GET /events/{id}/cancel-preview` → `{ refundOrders, refundAmount, tickets, clawback }`. Both amounts are kobo despite the names. */
 export function toCancelPreview(raw: unknown): CancelPreview {
   const r = obj(raw);
   return {
     refundOrders: pickNum(r, 'refundOrders') ?? 0,
-    refundAmount: pickMoney(r, 'refundAmountKobo', 'refundAmount') ?? 0,
+    refundAmount: pickKobo(r, 'refundAmountKobo', 'refundAmount') ?? 0,
     tickets: pickNum(r, 'tickets') ?? 0,
-    clawback: pickMoney(r, 'clawbackKobo', 'clawback') ?? 0,
+    clawback: pickKobo(r, 'clawbackKobo', 'clawback') ?? 0,
     freeOrders: pickNum(r, 'freeOrders'),
   };
 }
@@ -117,11 +126,15 @@ export type PayoutView = {
   amount: number;
   eventId?: string;
   eventTitle?: string;
-  /** An organizer profile id (for /hosts/{id}), only when the backend sends one flat. */
+  /** The organizer profile id (for /hosts/{id}): AdminPayoutSummary `hostProfileId`. */
   hostId?: string;
-  /** The `Payout.host` entity is a `User`, so its id is a user id (for /users/{id}). */
+  /** The host's user id (for /users/{id} and the `hostId` filter): AdminPayoutSummary `hostId`, or `Payout.host.id`. */
   hostUserId?: string;
   hostName?: string;
+  hostEmail?: string;
+  /** Paystack transfer code, once the transfer started. */
+  transferCode?: string;
+  createdAt?: string;
   scheduledFor?: string;
   paidAt?: string;
   holdReason?: string;
@@ -129,7 +142,12 @@ export type PayoutView = {
   bankLabel?: string;
 };
 
-/** The `Payout` entity: `{ id, host: User, event: Event, amountKobo, status, scheduledFor, paidAt, holdReason, failureReason }`. */
+/**
+ * A payouts list row (`AdminPayoutSummary` `{ id, hostId, hostProfileId, hostName, hostEmail, eventId,
+ * eventTitle, amountKobo, status, scheduledFor, paidAt, transferCode, holdReason, failureReason,
+ * createdAt }`), or the `Payout` entity nested in event and host detail (`{ id, host: User, event:
+ * Event, amountKobo, … }`).
+ */
 export function toPayout(raw: unknown): PayoutView | null {
   const r = obj(raw);
   const id = pickStr(r, 'id');
@@ -139,12 +157,16 @@ export function toPayout(raw: unknown): PayoutView | null {
   return {
     id,
     status: enumValue(r.status) ?? 'scheduled',
-    amount: pickMoney(r, 'amountKobo', 'amount') ?? 0,
+    amount: pickKobo(r, 'amountKobo') ?? 0,
     eventId: pickStr(r, 'eventId') ?? pickStr(event, 'id'),
     eventTitle: pickStr(r, 'eventTitle') ?? pickStr(event, 'title'),
-    hostId: pickStr(r, 'hostId', 'organizerProfileId', 'hostProfileId'),
-    hostUserId: pickStr(r, 'hostUserId') ?? pickStr(host, 'id'),
+    hostId: pickStr(r, 'hostProfileId'),
+    // On AdminPayoutSummary `hostId` is the user; `hostProfileId` is the profile.
+    hostUserId: pickStr(r, 'hostId') ?? pickStr(host, 'id'),
     hostName: pickStr(r, 'hostName') ?? personName(host),
+    hostEmail: pickStr(r, 'hostEmail') ?? pickStr(host, 'email'),
+    transferCode: pickStr(r, 'transferCode'),
+    createdAt: pickStr(r, 'createdAt'),
     scheduledFor: pickStr(r, 'scheduledFor'),
     paidAt: pickStr(r, 'paidAt'),
     holdReason: pickStr(r, 'holdReason'),
@@ -164,13 +186,17 @@ export type ReportView = {
   targetLabel?: string;
   reporterName?: string;
   resolution?: string;
-  /** Who closed it. Not on the entity; read in case the list adds it. */
+  /** The staff member who closed it (`resolvedBy`, a name). */
   resolvedBy?: string;
   closedAt?: string;
   createdAt?: string;
 };
 
-/** The `ModerationReport` entity: `{ id, reporter: User, targetType, targetId, reason, detail, status, resolutionNote, closedAt, createdAt }`. */
+/**
+ * `AdminReportRow` `{ id, targetType, targetId, targetLabel, reason, detail, status, reporterId,
+ * reporterName, resolutionNote, resolvedById, resolvedBy, closedAt, createdAt }`, or the
+ * `ModerationReport` entity nested in event and user detail (`reporter: User`).
+ */
 export function toReport(raw: unknown): ReportView | null {
   const r = obj(raw);
   const id = pickStr(r, 'id');
@@ -182,10 +208,10 @@ export function toReport(raw: unknown): ReportView | null {
     targetId: pickStr(r, 'targetId'),
     reason: enumValue(r.reason),
     detail: pickStr(r, 'detail') ?? '',
-    targetLabel: pickStr(r, 'targetLabel', 'targetName', 'targetTitle'),
+    targetLabel: pickStr(r, 'targetLabel'),
     reporterName: pickStr(r, 'reporterName') ?? personName(obj(r.reporter)),
     resolution: pickStr(r, 'resolutionNote', 'resolution'),
-    resolvedBy: pickStr(r, 'resolvedBy', 'closedByName') ?? personName(obj(r.closedBy)),
+    resolvedBy: pickStr(r, 'resolvedBy'),
     closedAt: pickStr(r, 'closedAt'),
     createdAt: pickStr(r, 'createdAt'),
   };
@@ -206,11 +232,16 @@ export type UserView = {
   createdAt?: string;
   lastSeenAt?: string;
   ticketsBought?: number;
-  /** Naira. */
+  /** How many orders they placed (`orders`). */
+  orderCount?: number;
+  /** Naira, from `spentKobo`. */
   spent?: number;
 };
 
-/** `UserSummary` (shape not published), or the `User` entity. */
+/**
+ * `UserSummary` (Map<String,Object> in openapi; the December pass added `lastSeenAt`, `spentKobo`
+ * and `orders`, a count), or the `User` entity.
+ */
 export function toUser(raw: unknown): UserView | null {
   const r = obj(raw);
   const id = pickStr(r, 'id');
@@ -227,9 +258,10 @@ export function toUser(raw: unknown): UserView | null {
     city: pickStr(r, 'city'),
     suspendedReason: pickStr(r, 'suspendedReason'),
     createdAt: pickStr(r, 'createdAt', 'joinedAt'),
-    lastSeenAt: pickStr(r, 'lastSeenAt', 'lastActiveAt', 'lastLoginAt'),
+    lastSeenAt: pickStr(r, 'lastSeenAt'),
     ticketsBought: pickNum(r, 'ticketsBought', 'ticketCount', 'tickets'),
-    spent: pickMoney(r, 'spentKobo', 'totalSpentKobo', 'spent', 'totalSpent'),
+    orderCount: Array.isArray(r.orders) ? r.orders.length : pickNum(r, 'orders', 'orderCount'),
+    spent: pickKobo(r, 'spentKobo'),
   };
 }
 
@@ -271,6 +303,8 @@ export type HostView = {
   gross?: number;
   balanceOwed?: number;
   createdAt?: string;
+  /** The owner's last activity, when the row carries it. */
+  lastSeenAt?: string;
 };
 
 export function toKyc(v: unknown): KycStatus {
@@ -321,36 +355,67 @@ export function toHost(raw: unknown, fallback: { ownerId?: string; ownerName?: s
     bank: toBank(r),
     bankUnconfirmed: pickBool(r, 'bankUnconfirmed', 'bankRisk'),
     events: Array.isArray(r.events) ? r.events.length : pickNum(r, 'events', 'eventsCount', 'eventCount'),
-    gross: pickMoney(r, 'grossKobo', 'gross'),
-    balanceOwed: pickMoney(r, 'balanceOwedKobo', 'balanceOwed'),
+    gross: pickKobo(r, 'grossKobo'),
+    // The guide lists the hosts row as `balanceOwed` with no unit. Read as kobo, the backend's default.
+    balanceOwed: pickKobo(r, 'balanceOwedKobo', 'balanceOwed'),
     createdAt: pickStr(r, 'createdAt'),
+    lastSeenAt: pickStr(r, 'lastSeenAt') ?? pickStr(owner, 'lastSeenAt'),
   };
 }
+
+/**
+ * One entry of `bankHistory` on `GET /hosts/{id}`: `AdminBankChange`. The audit names the type but
+ * openapi doesn't publish its fields, so these are the expected names; toBankChange still reads the
+ * older `BankAccountHistory` keys as a fallback.
+ */
+export type AdminBankChange = {
+  id?: string;
+  bankName?: string;
+  accountName?: string;
+  accountLast4?: string;
+  previousBankName?: string;
+  previousAccountLast4?: string;
+  changedAt?: string;
+  /** otp | support, or null while unconfirmed. */
+  verifiedBy?: string | null;
+  confirmedAt?: string | null;
+  /** The staff member who confirmed it by phone, for `support`. */
+  confirmedByName?: string | null;
+};
 
 export type BankChangeView = {
   at?: string;
   from?: string;
   to: string;
+  accountName?: string;
   confirmed: boolean;
   /** How it was confirmed, when the backend says. */
   method?: 'otp' | 'support';
+  confirmedAt?: string;
+  confirmedBy?: string;
 };
 
-/** `BankAccountHistory` (shape not published). */
+const joinBank = (name?: string, last4?: string) => (name || last4 ? [name, last4 && `••${last4}`].filter(Boolean).join(' ') : undefined);
+
+/** `AdminBankChange` (see above), or the older `BankAccountHistory` shape. */
 export function toBankChange(raw: unknown): BankChangeView | null {
-  const r = obj(raw);
+  const r = obj(raw) as Raw & AdminBankChange;
   const label = (v: unknown) => (typeof v === 'string' ? v.trim() || undefined : v && typeof v === 'object' ? bankLabel(obj(v)) : undefined);
-  const to = label(r.to ?? r.newAccount ?? r.account) ?? bankLabel(r);
+  const to = joinBank(pickStr(r, 'bankName'), pickStr(r, 'accountLast4', 'last4')) ?? label(r.to ?? r.newAccount ?? r.account) ?? bankLabel(r);
   if (!to) return null;
   const by = enumValue(r.verifiedBy ?? r.confirmedBy ?? r.verification ?? r.method);
   const method = by === 'otp' ? 'otp' : by === 'support' || by === 'staff' || by === 'admin' ? 'support' : undefined;
   const flag = pickBool(r, 'confirmed', 'verified');
+  const confirmedAt = pickStr(r, 'confirmedAt', 'verifiedAt');
   return {
-    at: pickStr(r, 'at', 'changedAt', 'createdAt'),
-    from: label(r.from ?? r.previousAccount ?? r.oldAccount),
+    at: pickStr(r, 'changedAt', 'at', 'createdAt'),
+    from: joinBank(pickStr(r, 'previousBankName'), pickStr(r, 'previousAccountLast4')) ?? label(r.from ?? r.previousAccount ?? r.oldAccount),
     to,
-    confirmed: method !== undefined || flag === true || (flag === undefined && !!pickStr(r, 'confirmedAt', 'verifiedAt')),
+    accountName: pickStr(r, 'accountName'),
+    confirmed: method !== undefined || flag === true || (flag === undefined && !!confirmedAt),
     method,
+    confirmedAt,
+    confirmedBy: pickStr(r, 'confirmedByName'),
   };
 }
 
@@ -445,8 +510,8 @@ export function toSuppressed(raw: unknown): SuppressedAddress | null {
 
 // ---------- Orders and tickets (guide §4.4) ----------
 //
-// `OrderSummary` isn't published (openapi says `Map<String,Object>`). The keys below cover a
-// flattened summary (`eventId`, `buyerName`, `subtotalKobo` …) and the `TicketOrder` entity
+// List rows are the typed `AdminOrderSummary`; order detail is still `Map<String,Object>`. The keys
+// below cover that flattened summary (`eventId`, `buyerName`, `subtotalKobo` …) and the `TicketOrder` entity
 // (`event: Event`, `buyer: User`, `code`, `reference`, `subtotalKobo`, `feeKobo`, `totalKobo`,
 // `earningsKobo`, `channel`, `status`, `refundedAt`, `lines`), whichever arrives.
 
@@ -511,7 +576,7 @@ export function toOrder(raw: unknown): OrderView | null {
   const refund = obj(r.refundRequest ?? r.refund);
   const lines = list(r.lines);
   const lineQty = lines.reduce((sum, l) => sum + (pickNum(l, 'quantity', 'qty') ?? 0), 0);
-  const total = pickMoney(r, 'totalKobo', 'total', 'amountKobo');
+  const total = pickKobo(r, 'totalKobo');
   const event = typeof r.event === 'object' && pickStr(eventRaw, 'id') ? (toEvent(eventRaw) ?? undefined) : undefined;
   const channel = enumValue(r.channel);
   return {
@@ -525,12 +590,14 @@ export function toOrder(raw: unknown): OrderView | null {
     buyerEmail: pickStr(r, 'buyerEmail', 'email') ?? pickStr(buyer, 'email'),
     quantity: pickNum(r, 'quantity', 'ticketCount', 'ticketsCount') ?? (typeof r.tickets === 'number' ? r.tickets : Array.isArray(r.tickets) ? r.tickets.length : lineQty || undefined),
     channel: channel ? (CHANNELS[channel] ?? channel) : undefined,
-    subtotal: pickMoney(r, 'subtotalKobo', 'subtotal'),
-    fee: pickMoney(r, 'feeKobo', 'fee', 'serviceFeeKobo'),
+    // `AdminOrderSummary` money is all `…Kobo`. The unsuffixed `subtotal` / `fee` / `total` are
+    // deprecated and going away, so they're never read.
+    subtotal: pickKobo(r, 'subtotalKobo'),
+    fee: pickKobo(r, 'feeKobo'),
     total,
-    commission: pickMoney(r, 'commissionKobo', 'commission', 'veloKobo'),
-    payout: pickMoney(r, 'earningsKobo', 'hostEarningsKobo', 'payoutKobo', 'earnings'),
-    refunded: pickMoney(r, 'refundedKobo'),
+    commission: pickKobo(r, 'commissionKobo'),
+    payout: pickKobo(r, 'earningsKobo'),
+    refunded: pickKobo(r, 'refundedKobo'),
     refundReason: pickStr(r, 'refundReason') ?? pickStr(refund, 'reason'),
     refundedAt: pickStr(r, 'refundedAt') ?? pickStr(refund, 'refundedAt', 'processedAt'),
     refundStatus: refundStage(enumValue(r.refundStatus) ?? enumValue(refund.status)),
@@ -642,7 +709,7 @@ export function toDispute(raw: unknown): DisputeView | null {
     reference: pickStr(r, 'reference', 'orderReference') ?? order?.reference,
     eventTitle: pickStr(r, 'eventTitle') ?? order?.eventTitle,
     buyerName: pickStr(r, 'buyerName') ?? order?.buyerName,
-    amount: pickMoney(r, 'amountKobo', 'amount'),
+    amount: pickKobo(r, 'amountKobo'),
     reason: pickStr(r, 'reason'),
     openedAt: pickStr(r, 'createdAt', 'openedAt'),
     dueBy: pickStr(r, 'dueBy'),
@@ -686,22 +753,60 @@ export function toTicketLookup(raw: unknown, code: string): TicketLookup | null 
   return { kind: 'ticket', ticketId, code: pickStr(r, 'code') ?? code, eventId };
 }
 
+// ---------- Event attendees ----------
+
+export type AttendeeView = {
+  ticketId: string;
+  code?: string;
+  name?: string;
+  email?: string;
+  userId?: string;
+  tier?: string;
+  /** valid | used | transferred | refunded | cancelled | unconfirmed …, as toTicket normalises them. */
+  status: string;
+  /** Null for free RSVPs, which have no order. */
+  orderId?: string;
+  orderReference?: string;
+  registeredAt?: string;
+  checkedInAt?: string;
+};
+
+/** `AdminAttendee` `{ ticketId, code, name, email, userId, tierId, tier, status, orderId, orderReference, registeredAt, checkedInAt }`. */
+export function toAttendee(raw: unknown): AttendeeView | null {
+  const r = obj(raw);
+  const ticketId = pickStr(r, 'ticketId');
+  if (!ticketId) return null;
+  const status = enumValue(r.status) ?? 'valid';
+  const checkedInAt = pickStr(r, 'checkedInAt');
+  return {
+    ticketId,
+    code: pickStr(r, 'code'),
+    name: pickStr(r, 'name'),
+    email: pickStr(r, 'email'),
+    userId: pickStr(r, 'userId'),
+    tier: pickStr(r, 'tier'),
+    status: status === 'pending' ? 'unconfirmed' : status === 'checked_in' || (status === 'valid' && checkedInAt) ? 'used' : status,
+    orderId: pickStr(r, 'orderId'),
+    orderReference: pickStr(r, 'orderReference'),
+    registeredAt: pickStr(r, 'registeredAt'),
+    checkedInAt,
+  };
+}
+
 // ---------- Payouts list ----------
 
 export type PayoutTotals = Record<'scheduled' | 'processing' | 'paid' | 'failed' | 'on_hold' | 'cancelled', number | undefined>;
 
 /**
  * `GET /payouts/totals` → `{ scheduled, processing, paid, failed, on_hold, cancelled }` (Map<String,Long>).
- * Read as kobo sums like every other amount; a status the backend leaves out stays undefined and its
- * tile shows a dash. Also takes `{ status: { amountKobo } }` in case the values come nested.
+ * Every value is a kobo sum (no suffix on the keys). A status the backend leaves out stays undefined
+ * and its tile shows a dash.
  */
 export function toPayoutTotals(raw: unknown): PayoutTotals {
   const r = obj(raw);
   const read = (...keys: string[]) => {
     for (const k of keys) {
-      const v = r[k];
-      if (v && typeof v === 'object') return pickMoney(obj(v), 'amountKobo', 'totalKobo', 'amount', 'total');
-      const m = pickMoney(r, k);
+      const m = pickKobo(r, k);
       if (m !== undefined) return m;
     }
     return undefined;
@@ -771,27 +876,70 @@ export function toFailedRefund(raw: unknown): FailedRefundView | null {
     orderId: pickStr(r, 'orderId') ?? order?.id,
     reference: pickStr(r, 'reference', 'orderReference') ?? order?.reference,
     buyerName: pickStr(r, 'buyerName') ?? order?.buyerName ?? personName(obj(r.user ?? r.requester)),
-    amount: pickMoney(r, 'amountKobo', 'amount') ?? order?.subtotal,
+    amount: pickKobo(r, 'amountKobo') ?? order?.subtotal,
     failureReason: pickStr(r, 'failureReason', 'lastError', 'error', 'providerMessage'),
     createdAt: pickStr(r, 'createdAt', 'failedAt'),
   };
 }
 
+/**
+ * One of `stuckCheckouts` on `GET /payments/problems`: a payment attempt that started but never
+ * heard back from Paystack. openapi types the response as a map, so the keys are expected names.
+ * `id` is the attempt id that `POST /payments/attempts/{id}/verify` takes.
+ */
+export type StuckCheckoutView = {
+  id: string;
+  reference?: string;
+  orderId?: string;
+  eventId?: string;
+  eventTitle?: string;
+  buyerName?: string;
+  buyerEmail?: string;
+  /** Naira. */
+  amount?: number;
+  startedAt?: string;
+};
+
+export function toStuckCheckout(raw: unknown): StuckCheckoutView | null {
+  const r = obj(raw);
+  const id = pickStr(r, 'id', 'attemptId');
+  if (!id) return null;
+  const order = r.order && typeof r.order === 'object' ? toOrder(r.order) : null;
+  return {
+    id,
+    reference: pickStr(r, 'reference', 'orderReference') ?? order?.reference,
+    orderId: pickStr(r, 'orderId') ?? order?.id,
+    eventId: pickStr(r, 'eventId') ?? order?.eventId,
+    eventTitle: pickStr(r, 'eventTitle') ?? order?.eventTitle,
+    buyerName: pickStr(r, 'buyerName') ?? order?.buyerName,
+    buyerEmail: pickStr(r, 'buyerEmail', 'email') ?? order?.buyerEmail,
+    amount: pickKobo(r, 'amountKobo') ?? order?.total,
+    startedAt: pickStr(r, 'createdAt', 'startedAt', 'initializedAt'),
+  };
+}
+
 export type PaymentProblems = {
-  /** Counts only: the backend doesn't list these here. */
+  /** A count: the webhook list below has the rows. */
   failedWebhooks: number;
+  /** How many checkouts are stuck; `stuckCheckouts` lists them when the backend sends the list. */
   stuck: number;
+  stuckCheckouts: StuckCheckoutView[];
   openDisputes: DisputeView[];
   failedRefunds: FailedRefundView[];
 };
 
-/** `GET /payments/problems` → `{ failedWebhooks: number, stuck: number, openDisputes: Dispute[], failedRefunds: RefundRequest[] }`. */
+/**
+ * `GET /payments/problems` → `{ failedWebhooks: number, stuck: number, stuckCheckouts: [...],
+ * openDisputes: Dispute[], failedRefunds: RefundRequest[] }`.
+ */
 export function toPaymentProblems(raw: unknown): PaymentProblems {
   const r = obj(raw);
   const count = (v: unknown) => (Array.isArray(v) ? v.length : (pickNum({ v }, 'v') ?? 0));
+  const stuckCheckouts = list(r.stuckCheckouts).map(toStuckCheckout).filter((x): x is StuckCheckoutView => x !== null);
   return {
     failedWebhooks: count(r.failedWebhooks),
-    stuck: count(r.stuck ?? r.stuckCheckouts),
+    stuck: Math.max(count(r.stuck ?? r.stuckCheckouts), stuckCheckouts.length),
+    stuckCheckouts,
     openDisputes: list(r.openDisputes).map(toDispute).filter((d): d is DisputeView => d !== null),
     failedRefunds: list(r.failedRefunds).map(toFailedRefund).filter((x): x is FailedRefundView => x !== null),
   };
@@ -947,13 +1095,13 @@ export function toPromo(raw: unknown): PromoView | null {
     id,
     code,
     kind,
-    value: kind === 'amount' ? fromApiMoney(value) : value,
-    maxDiscount: pickMoney(r, 'maxDiscountKobo', 'maxDiscount'),
+    value: kind === 'amount' ? fromKobo(value) : value,
+    maxDiscount: pickKobo(r, 'maxDiscountKobo'),
     eventId: pickStr(r, 'eventId') ?? pickStr(event, 'id'),
     eventTitle: pickStr(r, 'eventTitle') ?? pickStr(event, 'title'),
     usageLimit: pickNum(r, 'usageLimit'),
     used: pickNum(r, 'usedCount', 'used') ?? 0,
-    discountGiven: pickMoney(r, 'discountGivenKobo', 'discountGiven') ?? 0,
+    discountGiven: pickKobo(r, 'discountGivenKobo') ?? 0,
     expiresAt: pickStr(r, 'expiresAt'),
     status: status === 'paused' || status === 'ended' ? status : 'active',
     note: pickStr(r, 'note', 'reason'),
@@ -970,13 +1118,13 @@ export function toPromoList(raw: unknown): PromoList {
   const items = list(Array.isArray(raw) ? raw : r.items)
     .map(toPromo)
     .filter((p): p is PromoView => p !== null);
-  const given = pickNum(r, 'discountGivenKobo', 'discountGiven');
+  const given = pickNum(r, 'discountGivenKobo');
   return {
     items,
     totals: {
       active: pickNum(r, 'active') ?? items.filter((p) => p.status === 'active').length,
       used: pickNum(r, 'used') ?? items.reduce((sum, p) => sum + p.used, 0),
-      given: given === undefined ? items.reduce((sum, p) => sum + p.discountGiven, 0) : fromApiMoney(given),
+      given: given === undefined ? items.reduce((sum, p) => sum + p.discountGiven, 0) : fromKobo(given),
     },
   };
 }
@@ -1006,16 +1154,26 @@ export function toSettings(raw: unknown): SettingsView {
 
 // ---------- Staff and audit (guide §4.2, §4.5) ----------
 
-/** `AdminProfile` `{ id, name, email, role, status, lastSignInAt }`; null for a role the console doesn't know. */
+/**
+ * `AdminProfile` `{ id, name, email, role, status, lastSignInAt, createdAt, invitedById, invitedBy,
+ * inviteExpiresAt }`; null for a role the console doesn't know.
+ */
 export function toStaff(raw: unknown): Admin | null {
   const r = obj(raw);
   const id = pickStr(r, 'id');
   const email = pickStr(r, 'email');
   if (!id || !email) return null;
-  const admin = toAdmin({ id, email, name: pickStr(r, 'name') ?? email, role: pickStr(r, 'role') ?? '', status: pickStr(r, 'status') ?? '', lastSignInAt: pickStr(r, 'lastSignInAt') });
-  if (!admin) return null;
-  const invitedBy = pickStr(r, 'invitedByName', 'invitedBy');
-  return { ...admin, invitedBy, createdAt: pickStr(r, 'createdAt') };
+  return toAdmin({
+    id,
+    email,
+    name: pickStr(r, 'name') ?? email,
+    role: pickStr(r, 'role') ?? '',
+    status: pickStr(r, 'status') ?? '',
+    lastSignInAt: pickStr(r, 'lastSignInAt'),
+    createdAt: pickStr(r, 'createdAt'),
+    invitedBy: pickStr(r, 'invitedBy'),
+    inviteExpiresAt: pickStr(r, 'inviteExpiresAt'),
+  });
 }
 
 /** `AdminAuditLog` `{ id, at, adminId, adminName, action, targetType, targetId, targetLabel, detail, ip, userAgent }`. */

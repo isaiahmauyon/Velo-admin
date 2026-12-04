@@ -130,16 +130,14 @@ export function Filters({
   /** Leave out for lists the backend can't search; only the selects show then. */
   placeholder?: string;
   /** Params to keep when the form is submitted, e.g. the current tab. */
-  hidden?: Record<string, string>;
+  hidden?: Record<string, string | undefined>;
   selects?: { name: string; value?: string; label: string; options: [string, string][] }[];
   /** Extra inputs, shown after the selects. */
   children?: ReactNode;
 }) {
   return (
     <form className="mb-4 flex flex-wrap gap-2" role="search">
-      {Object.entries(hidden).map(([name, value]) => (
-        <input key={name} type="hidden" name={name} value={value} />
-      ))}
+      {Object.entries(hidden).map(([name, value]) => value && <input key={name} type="hidden" name={name} value={value} />)}
       {placeholder !== undefined && (
         <label className="relative min-w-56 flex-1">
           <span className="sr-only">Search</span>
@@ -177,13 +175,29 @@ export function Filters({
   );
 }
 
-export function Pagination({ page, pages, total, params }: { page: number; pages: number; total: number; params: Record<string, string | undefined> }) {
+export function Pagination({
+  page,
+  pages,
+  total,
+  params,
+  pageParam = 'page',
+  hash,
+}: {
+  page: number;
+  pages: number;
+  total: number;
+  params: Record<string, string | undefined>;
+  /** For a second list on a page, which pages on its own param. */
+  pageParam?: string;
+  /** An anchor to jump back to after paging. */
+  hash?: string;
+}) {
   const href = (p: number) => {
     const sp = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v) sp.set(k, v);
-    if (p > 1) sp.set('page', String(p));
+    if (p > 1) sp.set(pageParam, String(p));
     const s = sp.toString();
-    return s ? `?${s}` : '?';
+    return `${s ? `?${s}` : '?'}${hash ? `#${hash}` : ''}`;
   };
   return (
     <div className="flex items-center justify-between gap-3 border-t border-white/[0.06] px-5 py-3 text-xs text-muted-foreground">
@@ -256,5 +270,43 @@ export function SelectField({ label, options, ...props }: { label: string; optio
         ))}
       </select>
     </label>
+  );
+}
+
+/** `?a=1&b=2` from params, skipping empty ones (or `?` when none are left). */
+export function queryString(params: Record<string, string | undefined>) {
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v) sp.set(k, v);
+  const s = sp.toString();
+  return s ? `?${s}` : '?';
+}
+
+/**
+ * Filters that came from a link on another page (this event's orders, this host's payouts…),
+ * shown as chips that clear one filter each. `params` is every current filter.
+ */
+export function ActiveFilters({ params, chips }: { params: Record<string, string | undefined>; chips: { name: string; label: ReactNode }[] }) {
+  const shown = chips.filter((c) => params[c.name]);
+  if (!shown.length) return null;
+  return (
+    <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+      {shown.map((c) => (
+        <span key={c.name} className="inline-flex h-8 items-center gap-2 rounded-full border border-lime/30 bg-lime/[0.06] pl-3 pr-1">
+          {c.label}
+          <Link href={queryString({ ...params, [c.name]: undefined })} aria-label="Remove this filter" className="flex size-6 items-center justify-center rounded-full text-muted-foreground hover:bg-white/[0.08] hover:text-white">
+            ×
+          </Link>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** A plain link styled as an outline button, for downloads served by our route handlers. */
+export function DownloadLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a href={href} download className="inline-flex h-9 items-center rounded-lg border border-input px-4 text-sm font-medium hover:bg-white/[0.06]">
+      {children}
+    </a>
   );
 }

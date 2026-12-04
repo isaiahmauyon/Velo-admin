@@ -49,7 +49,7 @@ function Breakdown({ title, rows, hrefFor, active }: { title: string; rows: { la
                 <span className="flex items-baseline justify-between gap-3 text-sm">
                   <span className="truncate font-medium">{r.label}</span>
                   <span className="shrink-0 tabular-nums">
-                    {formatNairaCompact(r.value)} <span className="text-xs text-muted-foreground">{Math.round((r.value / total) * 100)}%</span>
+                    {formatNairaCompact(r.value)} <span className="text-xs text-muted-foreground">{total ? Math.round((r.value / total) * 100) : 0}%</span>
                   </span>
                 </span>
                 <span className="mt-1.5 block h-1.5 rounded-full bg-white/[0.05]">
@@ -100,8 +100,8 @@ export default async function OverviewPage({ searchParams }: PageProps<'/'>) {
     return s ? `/?${s}` : '/';
   };
 
-  // `change`, `series`, `byCity`, `byCategory` and `topEvents` aren't sent by the backend yet
-  // (see docs/backend-integration.md). Each section is left out until its data arrives.
+  // `change`, `series`, `byCity`, `byCategory` and `topEvents` are newer additions to the overview.
+  // Each section is left out when its data is missing.
   const stats = [
     { label: 'Ticket sales', value: formatNairaCompact(o.gmv), title: formatNaira(o.gmv), change: o.change?.gmv },
     { label: 'Velo commission', value: formatNairaCompact(o.commission), title: formatNaira(o.commission), change: o.change?.commission },
@@ -114,8 +114,13 @@ export default async function OverviewPage({ searchParams }: PageProps<'/'>) {
       title: 'Money',
       items: [
         { count: o.attention.payments, label: 'Payment problems', href: '/payments', urgent: true },
-        // The backend counts failed and held payouts together.
-        { count: o.attention.payouts, label: 'Payouts failed or on hold', href: '/payouts', urgent: true },
+        // Older backends only send the combined count.
+        ...(o.attention.payoutsFailed !== undefined || o.attention.payoutsHeld !== undefined
+          ? [
+              { count: o.attention.payoutsFailed ?? 0, label: 'Payouts failed', href: '/payouts?status=failed', urgent: true },
+              { count: o.attention.payoutsHeld ?? 0, label: 'Payouts on hold', href: '/payouts?status=on_hold', urgent: true },
+            ]
+          : [{ count: o.attention.payouts, label: 'Payouts failed or on hold', href: '/payouts', urgent: true }]),
         { count: o.attention.orders, label: 'Refund requests', href: '/orders?status=refund_requested' },
       ],
     },

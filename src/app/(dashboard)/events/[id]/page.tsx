@@ -1,11 +1,11 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ActionDialog } from '@/components/action-dialog';
-import { Card, CardHeader, Empty, Field, PageHeader, Status, TextField } from '@/components/ui-bits';
+import { Card, CardHeader, Empty, Field, PageHeader, Pagination, Status, TextField, num, str } from '@/components/ui-bits';
 import { formatDate, formatDateTime, formatNaira, timeAgo } from '@/lib/format';
 import { can } from '@/lib/permissions';
 import { cancelEvent, restoreEvent, reviewEvent, setEventFeatured, suspendEvent } from '@/server/api-actions';
-import { fetchCancelPreview, fetchEvent } from '@/server/api/events';
+import { fetchCancelPreview, fetchEvent, fetchEventAttendees } from '@/server/api/events';
 import { fetchEventOrders } from '@/server/api/orders';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { channelLabels } from '@/components/order-bits';
@@ -19,8 +19,12 @@ export async function generateMetadata({ params }: PageProps<'/events/[id]'>) {
   return { title: data?.event.title ?? 'Event' };
 }
 
-export default async function EventPage({ params }: PageProps<'/events/[id]'>) {
+export default async function EventPage({ params, searchParams }: PageProps<'/events/[id]'>) {
   const admin = await requireAdmin();
+  const sp = await searchParams;
+  // The attendee list pages and searches on its own params, so the rest of the page stays put.
+  const attendeeQuery = str(sp.aq);
+  const attendeePage = num(sp.ap);
   const data = await fetchEvent((await params).id);
   if (!data) notFound();
   const { event, host, orderCount, payouts, reports } = data;
@@ -31,11 +35,12 @@ export default async function EventPage({ params }: PageProps<'/events/[id]'>) {
   const onSale = ON_SALE.includes(event.status);
   const cancellable = onSale || event.status === 'suspended' || event.status === 'ended';
   // Cancel-preview needs events.cancel, so only ask when this admin could use it.
-  const [preview, sales] = await Promise.all([
+  const [preview, sales, attendees] = await Promise.all([
     cancellable && mayCancel ? fetchCancelPreview(event.id) : null,
-    fetchEventOrders(event).catch(() => null),
+    fetchEventOrders(event.id).catch(() => null),
+    fetchEventAttendees(event.id, { q: attendeeQuery, page: attendeePage }).catch(() => null),
   ]);
-  const ticketTotal = sales?.orders.reduce((n, o) => n + (o.quantity ?? 0), 0) ?? 0;
+  const ordersHref = `/orders?eventId=${event.id}`;
   const subtitle = [event.category, event.startsAt && formatDate(event.startsAt), [event.venue, event.city].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
 
   return (
@@ -173,11 +178,12 @@ export default async function EventPage({ params }: PageProps<'/events/[id]'>) {
         <div className="space-y-4">
           <Card>
             <CardHeader
-              title={sales ? `Buyers (${sales.orders.length} ${sales.orders.length === 1 ? 'order' : 'orders'}${ticketTotal ? `, ${ticketTotal} ${ticketTotal === 1 ? 'ticket' : 'tickets'}` : ''})` : 'Buyers'}
+              title={sales ? `Buyers (${sales.total} ${sales.total === 1 ? 'order' : 'orders'})` : 'Buyers'}
+              action={sales && sales.total > 0 && <Link href={ordersHref} className="text-xs font-semibold text-lime hover:underline">All orders</Link>}
             />
             {!sales ? (
               <Empty title="Couldn’t load orders">Refresh the page to try again.</Empty>
-            ) : sales.orders.length ? (
+            ) : sales.items.length ? (
               <Table>
                 <TableHeader>
                   <tr>
@@ -189,7 +195,7 @@ export default async function EventPage({ params }: PageProps<'/events/[id]'>) {
                   </tr>
                 </TableHeader>
                 <TableBody>
-                  {sales.orders.map((o) => (
+                  {sales.items.map((o) => (
                     <TableRow key={o.id}>
                       <TableCell>
                         {o.buyerId ? (
@@ -213,16 +219,72 @@ export default async function EventPage({ params }: PageProps<'/events/[id]'>) {
                 </TableBody>
               </Table>
             ) : (
-              <Empty title="No orders yet">
-                {orderCount ? `The event has ${orderCount} orders, but the search didn’t return them. ` : 'Nobody has bought or booked a ticket. '}
-                Free RSVP tickets without an order don’t show here.
-              </Empty>
+              <Empty title="No orders yet">Nobody has bought a ticket. Free RSVPs are under Attendees.</Empty>
             )}
-            {sales?.partial && (
+            {sales && sales.total > sales.items.length && (
               <p className="border-t border-white/[0.06] px-5 py-3 text-xs text-muted-foreground">
-                Showing the first {sales.orders.length}.{' '}
-                <Link href={`/orders?q=${encodeURIComponent(event.title)}`} className="font-semibold text-lime hover:underline">See all in Orders</Link>
+                Showing the latest {sales.items.length}.{' '}
+                <Link href={ordersHref} className="font-semibold text-lime hover:underline">See all {sales.total} in Orders</Link>
               </p>
+            )}
+          </Card>
+
+          <Card>
+            <div id="attendees" className="scroll-mt-6" />
+            <CardHeader title={attendees ? `Attendees (${attendees.total})` : 'Attendees'} />
+            <form action="#attendees" className="flex gap-2 px-5 pt-4" role="search">
+              <input
+                name="aq"
+                defaultValue={attendeeQuery}
+                placeholder="Search by name, email or ticket code"
+                aria-label="Search attendees"
+                className="h-9 min-w-0 flex-1 rounded-xl border border-input bg-[#111113] px-3 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring"
+              />
+              <button type="submit" className="h-9 rounded-xl bg-white/[0.08] px-4 text-sm font-semibold hover:bg-white/[0.12]">Search</button>
+            </form>
+            {!attendees ? (
+              <Empty title="Couldn’t load attendees">Refresh the page to try again.</Empty>
+            ) : attendees.items.length ? (
+              <Table>
+                <TableHeader>
+                  <tr>
+                    <TableHead>Guest</TableHead>
+                    <TableHead>Ticket</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead>Checked in</TableHead>
+                  </tr>
+                </TableHeader>
+                <TableBody>
+                  {attendees.items.map((a) => (
+                    <TableRow key={a.ticketId}>
+                      <TableCell>
+                        {a.userId ? (
+                          <Link href={`/users/${a.userId}`} className="font-medium hover:text-lime">{a.name ?? a.email ?? 'Guest'}</Link>
+                        ) : (
+                          <span className="font-medium">{a.name ?? '—'}</span>
+                        )}
+                        {a.email && <span className="block text-xs text-muted-foreground">{a.email}</span>}
+                      </TableCell>
+                      <TableCell>
+                        {a.code && <code className="text-xs font-semibold">{a.code}</code>}
+                        <span className="block text-xs text-muted-foreground">
+                          {[a.tier, a.orderId ? null : 'RSVP', a.registeredAt && formatDateTime(a.registeredAt)].filter(Boolean).join(' · ')}
+                        </span>
+                        {a.orderId && (
+                          <Link href={`/orders/${a.orderId}`} className="block font-mono text-xs text-muted-foreground hover:text-lime">{a.orderReference ?? 'Order'}</Link>
+                        )}
+                      </TableCell>
+                      <TableCell><Status value={a.status} /></TableCell>
+                      <TableCell className="whitespace-nowrap text-muted-foreground">{a.checkedInAt ? formatDateTime(a.checkedInAt) : '—'}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            ) : (
+              <Empty title={attendeeQuery ? 'No attendees match' : 'No attendees yet'}>{attendeeQuery ? 'Try a name, email or the full ticket code.' : 'Paid tickets and free RSVPs both show here.'}</Empty>
+            )}
+            {attendees && attendees.pages > 1 && (
+              <Pagination page={attendees.page} pages={attendees.pages} total={attendees.total} params={{ aq: attendeeQuery }} pageParam="ap" hash="attendees" />
             )}
           </Card>
 
@@ -253,7 +315,7 @@ export default async function EventPage({ params }: PageProps<'/events/[id]'>) {
               <Field label="Host">{host?.id ? <Link href={`/hosts/${host.id}`} className="hover:text-lime">{host.name ?? 'Host'}</Link> : (host?.name ?? '—')}</Field>
               {host?.email && <Field label="Host email">{host.email}</Field>}
               {host?.kyc && <Field label="Host verification"><Status value={host.kyc} /></Field>}
-              {orderCount !== undefined && <Field label="Orders"><Link href={`/orders?q=${encodeURIComponent(event.title)}`} className="hover:text-lime">{orderCount}</Link></Field>}
+              {orderCount !== undefined && <Field label="Orders"><Link href={ordersHref} className="hover:text-lime">{orderCount}</Link></Field>}
               {event.sold !== undefined && <Field label="Tickets sold">{event.capacity !== undefined ? `${event.sold} of ${event.capacity}` : event.sold}</Field>}
               {event.gross !== undefined && <Field label="Ticket sales">{formatNaira(event.gross)}</Field>}
               {event.commission !== undefined && <Field label="Velo commission">{formatNaira(event.commission)}</Field>}
@@ -262,7 +324,7 @@ export default async function EventPage({ params }: PageProps<'/events/[id]'>) {
             </dl>
           </Card>
           <Card>
-            <CardHeader title="Payout" />
+            <CardHeader title="Payout" action={payouts.length > 0 && <Link href={`/payouts?eventId=${event.id}`} className="text-xs font-semibold text-lime hover:underline">In payouts</Link>} />
             {payouts.length ? (
               payouts.map((p) => {
                 const when = p.paidAt ?? p.scheduledFor;

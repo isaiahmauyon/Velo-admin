@@ -2,16 +2,18 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { CHALLENGE_COOKIE, SESSION_COOKIE, tokenExpired } from '@/lib/session';
 
 // Optimistic gate: bounce visitors without a session cookie (or with a visibly expired token) to
-// the sign-in page. It can't verify the token; pages and server actions ask the backend
+// the sign-in page (the sign-in and invite pages themselves are open). It can't verify the token; pages and server actions ask the backend
 // themselves (src/server/auth.ts), so this is only a fast first check.
 export function proxy(request: NextRequest) {
   const token = request.cookies.get(SESSION_COOKIE)?.value;
   const expired = !!token && tokenExpired(token);
   const { pathname, search } = request.nextUrl;
   const onSignIn = pathname === '/sign-in';
+  // Staff invite links (/invite/{token}, /invite?token=) are opened before the person has an account.
+  const isPublic = onSignIn || pathname === '/invite' || pathname.startsWith('/invite/');
 
   let response: NextResponse;
-  if ((!token || expired) && !onSignIn) {
+  if ((!token || expired) && !isPublic) {
     const url = new URL('/sign-in', request.url);
     if (pathname !== '/' || search) url.searchParams.set('next', pathname + search);
     if (expired) url.searchParams.set('expired', '1');

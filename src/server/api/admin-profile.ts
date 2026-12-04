@@ -1,7 +1,7 @@
 import 'server-only';
 import type { Admin, AdminRole } from '../types';
 
-/** `AdminProfile` from the backend (`GET /admin/v1/auth/me`, `POST /admin/v1/auth/mfa`). */
+/** `AdminProfile` from the backend (`GET /admin/v1/auth/me`, `POST /admin/v1/auth/mfa`, `GET /admin/v1/admins`). */
 export type AdminProfile = {
   id: string;
   name: string;
@@ -11,6 +11,11 @@ export type AdminProfile = {
   /** ACTIVE | INVITED | DISABLED (any case). */
   status: string;
   lastSignInAt?: string | null;
+  createdAt?: string | null;
+  invitedById?: string | null;
+  /** The inviting admin's name. */
+  invitedBy?: string | null;
+  inviteExpiresAt?: string | null;
 };
 
 const ROLES: AdminRole[] = ['owner', 'finance', 'trust', 'support'];
@@ -33,5 +38,8 @@ export function toAdmin(p: AdminProfile): Admin | null {
     role,
     status: STATUSES.includes(status) ? status : 'disabled',
     lastSignInAt: p.lastSignInAt ?? undefined,
+    createdAt: p.createdAt ?? undefined,
+    invitedBy: p.invitedBy ?? undefined,
+    inviteExpiresAt: p.inviteExpiresAt ?? undefined,
   };
 }

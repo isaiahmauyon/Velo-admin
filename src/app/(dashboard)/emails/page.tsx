@@ -2,12 +2,13 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ActionDialog } from '@/components/action-dialog';
 import { emailKindLabels } from '@/components/staff-panels';
-import { Card, CardHeader, Empty, Filters, PageHeader, Pagination, Status, num, pickParam, str } from '@/components/ui-bits';
+import { ActiveFilters, Card, CardHeader, Empty, Filters, PageHeader, Pagination, Status, num, pickParam, str } from '@/components/ui-bits';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { formatDateTime, timeAgo } from '@/lib/format';
 import { can } from '@/lib/permissions';
 import { unblockEmail } from '@/server/api-actions';
 import { fetchEmails, fetchSuppressed } from '@/server/api/emails';
+import { isUuid } from '@/server/api/raw';
 import { requireAdmin } from '@/server/auth';
 import type { EmailLog } from '@/server/types';
 
@@ -22,7 +23,13 @@ export default async function EmailsPage({ searchParams }: PageProps<'/emails'>)
   const q = str(sp.q);
   const status = pickParam(sp.status, statuses);
   const kind = pickParam(sp.kind, kinds);
-  const [result, suppressed] = await Promise.all([fetchEmails({ q, status, kind, page: num(sp.page) }), fetchSuppressed()]);
+  const recipient = str(sp.recipient)?.toLowerCase();
+  // Set by the "Email log" links on an order or a user.
+  const orderId = isUuid(str(sp.orderId)) ? str(sp.orderId) : undefined;
+  const userId = isUuid(str(sp.userId)) ? str(sp.userId) : undefined;
+  const filters = { q, status, kind, recipient, orderId, userId };
+  const [result, suppressed] = await Promise.all([fetchEmails({ ...filters, page: num(sp.page) }), fetchSuppressed()]);
+  const reference = orderId ? result.items.find((e) => e.orderId === orderId)?.reference : undefined;
   const noRole = can(admin.role, 'emails.manage') ? undefined : 'Only finance and admins can unblock addresses.';
 
   return (
@@ -39,7 +46,7 @@ export default async function EmailsPage({ searchParams }: PageProps<'/emails'>)
             {suppressed.map((x) => (
               <li key={x.email} className="flex flex-wrap items-center gap-3 px-5 py-3 text-sm">
                 <span className="min-w-0 flex-1">
-                  <Link href={`/emails?q=${encodeURIComponent(x.email)}`} className="font-medium hover:text-lime">{x.email}</Link>
+                  <Link href={`/emails?recipient=${encodeURIComponent(x.email)}`} className="font-medium hover:text-lime">{x.email}</Link>
                   <span className="block text-xs text-muted-foreground">
                     {x.reason === 'bounced' ? 'Bounced' : 'Marked a Velo email as spam'} {timeAgo(x.since)}
                   </span>
@@ -66,10 +73,29 @@ export default async function EmailsPage({ searchParams }: PageProps<'/emails'>)
 
       <Filters
         q={q}
-        placeholder="Search by email address, subject or order reference"
+        placeholder="Search by subject, address or order reference"
+        hidden={{ orderId, userId }}
         selects={[
           { name: 'status', value: status, label: 'Status', options: [['bounced', 'Bounced'], ['spam_complaint', 'Marked as spam'], ['opened', 'Opened'], ['delivered', 'Delivered'], ['queued', 'Sending']] },
           { name: 'kind', value: kind, label: 'Type', options: kinds.map((k) => [k, emailKindLabels[k]]) },
+        ]}
+      >
+        <label>
+          <span className="sr-only">Exact recipient address</span>
+          <input
+            name="recipient"
+            type="email"
+            defaultValue={recipient}
+            placeholder="Exact recipient"
+            className="h-10 w-56 rounded-xl border border-input bg-[#111113] px-3 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring"
+          />
+        </label>
+      </Filters>
+      <ActiveFilters
+        params={filters}
+        chips={[
+          { name: 'orderId', label: <>Order: <Link href={`/orders/${orderId}`} className="font-mono font-semibold hover:text-lime">{reference ?? 'this order'}</Link></> },
+          { name: 'userId', label: <>Person: <Link href={`/users/${userId}`} className="font-semibold hover:text-lime">{userId && result.items.find((e) => e.userId === userId)?.to || 'this user'}</Link></> },
         ]}
       />
       <Card>
@@ -118,7 +144,7 @@ export default async function EmailsPage({ searchParams }: PageProps<'/emails'>)
           <Empty title="No emails match">Try the full email address, or the order reference like VLO-123456.</Empty>
         )}
       </Card>
-      <Pagination page={result.page} pages={result.pages} total={result.total} params={{ q, status, kind }} />
+      <Pagination page={result.page} pages={result.pages} total={result.total} params={filters} />
     </>
   );
 }

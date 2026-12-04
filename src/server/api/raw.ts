@@ -1,5 +1,5 @@
 import 'server-only';
-import { fromApiMoney } from './money';
+import { fromKobo } from './money';
 
 // Small readers for untyped JSON from the backend. Many admin responses are `Map<String,Object>`
 // in openapi, so every mapper reads fields defensively through these and never trusts a shape.
@@ -35,10 +35,13 @@ export function pickBool(r: Raw, ...keys: string[]): boolean | undefined {
   return undefined;
 }
 
-/** Money in whole naira from the first key present (the API sends kobo; see ./money.ts). */
-export function pickMoney(r: Raw, ...keys: string[]): number | undefined {
+/**
+ * Whole naira from the first of `keys` present, every one of which must hold kobo (see ./money.ts).
+ * Don't list a naira field or a deprecated unsuffixed one here as a fallback.
+ */
+export function pickKobo(r: Raw, ...keys: string[]): number | undefined {
   const v = pickNum(r, ...keys);
-  return v === undefined ? undefined : fromApiMoney(v);
+  return v === undefined ? undefined : fromKobo(v);
 }
 
 /** Enums arrive UPPER_CASE on entities and lower_case elsewhere. */

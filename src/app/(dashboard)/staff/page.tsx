@@ -2,9 +2,9 @@ import type { Metadata } from 'next';
 import { ActionDialog } from '@/components/action-dialog';
 import { Card, CardHeader, PageHeader, Pill, SelectField, Status, TextField } from '@/components/ui-bits';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { formatDate, initials, timeAgo } from '@/lib/format';
+import { formatDate, formatDateTime, initials, isPast, timeAgo } from '@/lib/format';
 import { can, roleLabels } from '@/lib/permissions';
-import { changeAdminRole, inviteAdmin, setAdminStatus } from '@/server/api-actions';
+import { changeAdminRole, inviteAdmin, resendStaffInvite, resetStaffAuthenticator, setAdminStatus } from '@/server/api-actions';
 import { fetchStaff } from '@/server/api/platform';
 import { requireAdmin } from '@/server/auth';
 import type { AdminRole } from '@/server/types';
@@ -33,7 +33,7 @@ export default async function StaffPage() {
             size="default"
             label="Invite staff"
             title="Invite someone to the console"
-            description="They get an email to set a password and turn on two-step sign-in. The invite expires after a few days."
+            description="They get an email with a link to set a password and add Velo to an authenticator app. The link expires after a few days; you can resend it from here."
             reason="none"
             disabledReason={noRole}
           >
@@ -67,8 +67,10 @@ export default async function StaffPage() {
                       </span>
                       <span className="block text-xs text-muted-foreground">
                         {a.email}
-                        {a.invitedBy ? ` · invited by ${a.invitedBy}` : a.createdAt ? ` · since ${formatDate(a.createdAt)}` : ''}
+                        {a.invitedBy && ` · invited by ${a.invitedBy}`}
+                        {a.createdAt && ` · since ${formatDate(a.createdAt)}`}
                       </span>
+                      {a.inviteExpiresAt && a.status === 'invited' && <InviteExpiry at={a.inviteExpiresAt} />}
                     </span>
                   </span>
                 </TableCell>
@@ -80,7 +82,33 @@ export default async function StaffPage() {
                 </TableCell>
                 <TableCell className="whitespace-nowrap text-muted-foreground">{a.lastSignInAt ? timeAgo(a.lastSignInAt) : '—'}</TableCell>
                 <TableCell className="text-right">
-                  <span className="inline-flex gap-1.5">
+                  <span className="inline-flex flex-wrap justify-end gap-1.5">
+                    {a.status === 'invited' && (
+                      <ActionDialog
+                        action={resendStaffInvite}
+                        fields={{ id: a.id, name: a.name, email: a.email }}
+                        tone="outline"
+                        label="Resend invite"
+                        title={`Send ${a.name} a new invite?`}
+                        description={`A fresh link goes to ${a.email}. The old link stops working.`}
+                        reason="none"
+                        confirmLabel="Send invite"
+                        disabledReason={noRole}
+                      />
+                    )}
+                    {a.status === 'active' && (
+                      <ActionDialog
+                        action={resetStaffAuthenticator}
+                        fields={{ id: a.id, name: a.name }}
+                        tone="outline"
+                        label="Reset authenticator"
+                        title={`Reset ${a.name}’s authenticator?`}
+                        description={`Use this when they’ve lost their phone or authenticator app. They’re signed out, can’t sign in, and get an email at ${a.email} to set a new password and add Velo to an authenticator again. Check it’s really them first (call them on a number you know).`}
+                        reasonPlaceholder="Why, e.g. lost phone, confirmed by call"
+                        confirmLabel="Reset and email them"
+                        disabledReason={noRole ?? (a.id === admin.id ? 'Ask another admin to reset yours.' : undefined)}
+                      />
+                    )}
                     {a.status !== 'disabled' && (
                       <ActionDialog
                         action={changeAdminRole}
@@ -134,5 +162,16 @@ export default async function StaffPage() {
         </div>
       </Card>
     </>
+  );
+}
+
+/** "Invite expires in 2d", or that it has expired, for someone who hasn't accepted yet. */
+function InviteExpiry({ at }: { at: string }) {
+  if (Number.isNaN(Date.parse(at))) return null;
+  const expired = isPast(at);
+  return (
+    <span className={`block text-xs ${expired ? 'text-[#ff8a8a]' : 'text-amber'}`} title={formatDateTime(at)}>
+      {expired ? `Invite expired ${formatDateTime(at)}. Resend it.` : `Invite expires ${timeAgo(at)}`}
+    </span>
   );
 }

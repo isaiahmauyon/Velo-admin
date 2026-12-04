@@ -1,21 +1,21 @@
 import 'server-only';
 import { adminFetch } from './client';
 import { toPrivacyRequest, type PrivacyView } from './mappers';
-import { list, obj } from './raw';
+import { PAGE_SIZE, toPage, type AdminPage } from './raw';
 
 // Privacy requests: GET /admin/v1/privacy-requests and /privacy-requests/{id}/export (guide §4.4).
 
-/** Every request, open ones first (soonest deadline first), then the rest newest first. */
-export async function fetchPrivacyRequests(): Promise<PrivacyView[]> {
-  const raw = await adminFetch<unknown>('/admin/v1/privacy-requests');
-  return list(Array.isArray(raw) ? raw : obj(raw).items)
-    .map(toPrivacyRequest)
-    .filter((r): r is PrivacyView => r !== null)
-    .sort((a, b) => {
-      const open = (r: PrivacyView) => (r.status === 'pending' ? 0 : 1);
-      if (open(a) !== open(b)) return open(a) - open(b);
-      return open(a) === 0 ? (a.dueBy ?? '').localeCompare(b.dueBy ?? '') : (b.receivedAt ?? '').localeCompare(a.receivedAt ?? '');
-    });
+/** `pending` is the backend's OPEN. */
+export type PrivacyStatus = PrivacyView['status'];
+
+/**
+ * One page of requests. Passing `page` makes the backend answer with an AdminPage (without it, a
+ * plain list). Filters go up as the Java enum names: status OPEN | COMPLETED | REJECTED, kind EXPORT | DELETE.
+ */
+export async function fetchPrivacyRequests(f: { status?: PrivacyStatus; kind?: PrivacyView['type']; page?: number } = {}): Promise<AdminPage<PrivacyView>> {
+  const status = f.status === 'pending' ? 'OPEN' : f.status?.toUpperCase();
+  const raw = await adminFetch<unknown>('/admin/v1/privacy-requests', { query: { status, kind: f.kind?.toUpperCase(), page: f.page ?? 1, pageSize: PAGE_SIZE } });
+  return toPage(Array.isArray(raw) ? { items: raw } : raw, toPrivacyRequest);
 }
 
 /**

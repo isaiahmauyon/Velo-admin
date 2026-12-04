@@ -2,11 +2,12 @@ import 'server-only';
 import { unstable_rethrow } from 'next/navigation';
 import type { EmailLog, Note, SuppressedAddress } from '../types';
 import { adminFetch } from './client';
-import { toEmail, toNote, toSuppressed } from './mappers';
-import { list, obj, s, type Raw } from './raw';
+import { fetchEmails, fetchSuppressed } from './emails';
+import { toNote } from './mappers';
+import { list } from './raw';
 
-// Side panels on the user and host pages: staff notes (GET /admin/v1/notes) and emails sent
-// (GET /admin/v1/emails, /emails/suppressed). Guide §4.5.
+// Side panels on the user, host and order pages: staff notes (GET /admin/v1/notes) and emails
+// sent (GET /admin/v1/emails?userId|orderId, /emails/suppressed). Guide §4.5.
 
 /** Staff notes on a user, host or order, newest first. */
 export async function fetchNotes(targetType: 'user' | 'host' | 'order', targetId: string): Promise<Note[]> {
@@ -17,44 +18,29 @@ export async function fetchNotes(targetType: 'user' | 'host' | 'order', targetId
     .sort((a, b) => b.at.localeCompare(a.at));
 }
 
-/**
- * The latest emails to one address and whether the provider has blocked it. The email log has no
- * user filter, so this searches by address and keeps exact recipient matches. Returns null if
- * either call fails, so the page hides the panel instead of showing "no emails" wrongly.
- */
-export async function fetchEmailsTo(email: string): Promise<{ emails: EmailLog[]; suppressed: SuppressedAddress | null } | null> {
-  if (!email) return null;
-  const target = email.toLowerCase();
-  return searchEmails(email, target, (r) => s(r.recipient ?? r.to).toLowerCase() === target);
-}
+/** How many emails the user and order pages show; the rest are a click away in the email log. */
+const PANEL_EMAILS = 15;
 
 /**
- * Emails about one order: searches the log by the order reference and keeps the ones whose
- * `orderReference` matches (or every hit, if the backend doesn't send `orderReference`), plus
- * whether the buyer's address is blocked. Null if a call fails, like fetchEmailsTo.
+ * The latest emails to one person (`?userId=`) and whether the provider has blocked their address.
+ * Returns null if either call fails, so the page hides the panel instead of wrongly showing "no emails".
  */
-export async function fetchOrderEmails(reference: string, buyerEmail: string | undefined) {
-  if (!reference) return null;
-  return searchEmails(reference, buyerEmail?.toLowerCase(), (r) => {
-    const ref = s(r.orderReference);
-    return !ref || ref === reference;
-  });
+export function fetchUserEmails(userId: string, email: string | undefined) {
+  return emailPanel({ userId }, email);
 }
 
-async function searchEmails(q: string, blockedAddress: string | undefined, keep: (r: Raw) => boolean) {
+/** The latest emails about one order (`?orderId=`) and whether the buyer's address is blocked. Null if a call fails. */
+export function fetchOrderEmails(orderId: string, buyerEmail: string | undefined) {
+  return emailPanel({ orderId }, buyerEmail);
+}
+
+async function emailPanel(filter: { userId?: string; orderId?: string }, address: string | undefined): Promise<{ emails: EmailLog[]; suppressed: SuppressedAddress | null } | null> {
+  const blocked = address?.toLowerCase();
   try {
-    const [page, suppressed] = await Promise.all([
-      adminFetch<unknown>('/admin/v1/emails', { query: { q, page: 1, pageSize: 50 } }),
-      adminFetch<unknown>('/admin/v1/emails/suppressed'),
-    ]);
-    const items = obj(page).items ?? page;
+    const [page, suppressed] = await Promise.all([fetchEmails({ ...filter, page: 1, pageSize: PANEL_EMAILS }), fetchSuppressed()]);
     return {
-      emails: list(items)
-        .filter(keep)
-        .map(toEmail)
-        .filter((e): e is EmailLog => e !== null)
-        .slice(0, 15),
-      suppressed: blockedAddress ? (list(suppressed).map(toSuppressed).find((x) => x?.email.toLowerCase() === blockedAddress) ?? null) : null,
+      emails: page.items,
+      suppressed: blocked ? (suppressed.find((x) => x.email.toLowerCase() === blocked) ?? null) : null,
     };
   } catch (e) {
     unstable_rethrow(e);

@@ -13,9 +13,6 @@ export default async function UsersPage({ searchParams }: PageProps<'/users'>) {
   const status = pickParam(sp.status, ['active', 'suspended'] as const);
   const role = pickParam(sp.role, ['attendee', 'organizer'] as const);
   const result = await fetchUsers({ q, status, role, page: num(sp.page) });
-  // UserSummary's shape isn't published; these columns appear once the backend sends them.
-  const showLastSeen = result.items.some((u) => u.lastSeenAt);
-  const showSpent = result.items.some((u) => u.spent !== undefined);
 
   return (
     <>
@@ -37,8 +34,9 @@ export default async function UsersPage({ searchParams }: PageProps<'/users'>) {
                 <TableHead>Type</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>Joined</TableHead>
-                {showLastSeen && <TableHead>Last seen</TableHead>}
-                {showSpent && <TableHead className="text-right">Spent</TableHead>}
+                <TableHead>Last seen</TableHead>
+                <TableHead className="text-right">Orders</TableHead>
+                <TableHead className="text-right">Spent</TableHead>
               </tr>
             </TableHeader>
             <TableBody>
@@ -51,8 +49,11 @@ export default async function UsersPage({ searchParams }: PageProps<'/users'>) {
                   <TableCell>{u.role === 'organizer' ? <Pill tone="violet">Organizer</Pill> : <Pill tone="gray">Attendee</Pill>}</TableCell>
                   <TableCell><Status value={u.status} /></TableCell>
                   <TableCell className="whitespace-nowrap text-muted-foreground">{u.createdAt ? formatDate(u.createdAt) : '—'}</TableCell>
-                  {showLastSeen && <TableCell className="whitespace-nowrap text-muted-foreground">{u.lastSeenAt ? timeAgo(u.lastSeenAt) : '—'}</TableCell>}
-                  {showSpent && <TableCell className="text-right">{u.spent !== undefined ? formatNaira(u.spent) : '—'}</TableCell>}
+                  <TableCell className="whitespace-nowrap text-muted-foreground">{u.lastSeenAt ? timeAgo(u.lastSeenAt) : '—'}</TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {u.orderCount ? <Link href={`/orders?userId=${u.id}`} className="hover:text-lime">{u.orderCount}</Link> : (u.orderCount ?? '—')}
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">{u.spent !== undefined ? formatNaira(u.spent) : '—'}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
