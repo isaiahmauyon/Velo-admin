@@ -151,7 +151,11 @@ export async function fetchOverview(f: OverviewFilter): Promise<Overview> {
     change: optionalChange(raw.change),
     series: Array.isArray(raw.series)
       ? list(raw.series)
-          .map((p) => ({ start: s(p.start), end: s(p.end), revenue: pickKobo(p, ...REVENUE_KOBO) ?? 0, tickets: pickNum(p, 'tickets', 'sold') ?? 0 }))
+          // Points come as `{ date, gmvKobo, tickets }` (one per day/week/month); `start`/`end` also accepted.
+          .map((p) => {
+            const start = s(p.start) || s(p.date);
+            return { start, end: s(p.end) || start, revenue: pickKobo(p, ...REVENUE_KOBO) ?? 0, tickets: pickNum(p, 'tickets', 'sold') ?? 0 };
+          })
           .filter((p) => p.start && p.end)
       : undefined,
     byCity: optionalBreakdown(raw.byCity, 'city'),
@@ -183,6 +187,7 @@ export const fetchFilterOptions = cache(async () => {
     cities: Array.isArray(cities) ? cities.filter((c): c is string => typeof c === 'string') : [],
     categories: list(categories)
       .map((c) => ({ value: s(c.value), label: s(c.label) || s(c.value) }))
-      .filter((c) => c.value),
+      // The backend can list a category twice ("Music" and "music"); keep the first.
+      .filter((c, i, all) => c.value && all.findIndex((o) => o.value.toLowerCase() === c.value.toLowerCase()) === i),
   };
 });

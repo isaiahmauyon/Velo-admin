@@ -70,6 +70,7 @@ const statusTones: Record<string, [Tone, string]> = {
   paid: ['green', 'Paid'],
   free: ['sky', 'Free'],
   refund_requested: ['amber', 'Refund requested'],
+  refund_failed: ['red', 'Refund failed'],
   refunded: ['gray', 'Refunded'],
   awaiting_payment: ['amber', 'Awaiting payment'],
   expired: ['gray', 'Expired'],
@@ -107,6 +108,8 @@ const statusTones: Record<string, [Tone, string]> = {
   email_bounced: ['red', 'Bounced'],
   email_spam_complaint: ['red', 'Marked as spam'],
   email_queued: ['gray', 'Sending'],
+  email_sent: ['sky', 'Sent'],
+  email_failed: ['red', 'Failed'],
 
   visible: ['green', 'Showing'],
   hidden: ['gray', 'Hidden'],

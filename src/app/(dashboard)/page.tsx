@@ -285,7 +285,7 @@ export default async function OverviewPage({ searchParams }: PageProps<'/'>) {
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-semibold">{e.title}</span>
                       <span className="block truncate text-xs text-muted-foreground">
-                        {e.hostName} · {e.city}
+                        {[e.hostName, e.city].filter(Boolean).join(" · ")}
                       </span>
                     </span>
                     <span className="text-right tabular-nums">

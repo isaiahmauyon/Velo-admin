@@ -1,3 +1,4 @@
+import { refundBadge } from '@/server/api/mappers';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ActionDialog } from '@/components/action-dialog';
@@ -260,7 +261,7 @@ export default async function OrderPage({ params }: PageProps<'/orders/[id]'>) {
               {order.payout !== undefined && <Field label="Host gets">{formatNaira(order.payout)}</Field>}
               {!!order.refunded && <Field label="Refunded amount">{formatNaira(order.refunded)}</Field>}
               {order.refundedAt && <Field label="Refunded">{formatDateTime(order.refundedAt)}</Field>}
-              {order.refundStatus && <Field label="Refund status"><Status value={order.refundStatus} /></Field>}
+              {refundBadge(order.refundStatus) && <Field label="Refund status"><Status value={refundBadge(order.refundStatus)!} /></Field>}
               {order.refundReason && <Field label="Refund reason">{order.refundReason}</Field>}
               <Field label="Order ID"><code className="text-xs">{order.id}</code></Field>
             </dl>

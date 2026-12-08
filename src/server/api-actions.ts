@@ -470,13 +470,13 @@ function roleFrom(form: FormData): AdminRole {
   return role;
 }
 
-/** Fields: `name`, `email` (@velo.events), `role`. The backend emails the invite. */
+/** Fields: `name`, `email` (any address; access comes from the role and the authenticator set up on accepting), `role`. The backend emails the invite. */
 export async function inviteAdmin(_p: ActionResult | null, form: FormData): Promise<ActionResult> {
   return call('staff.manage', async () => {
     const name = field(form, 'name');
     const email = field(form, 'email').toLowerCase();
     if (name.length < 2) throw new Invalid('Enter their full name.');
-    if (!/^[^\s@]+@velo\.events$/.test(email)) throw new Invalid('Staff need a @velo.events email.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Invalid('Enter a valid email address.');
     const result = obj(await post('/admin/v1/admins', { name, email, role: roleFrom(form) }));
     const when = lagosDateTime(pickStr(result, 'inviteExpiresAt'));
     return when ? `Invite sent to ${email}. It expires ${when}.` : `Invite sent to ${email}.`;

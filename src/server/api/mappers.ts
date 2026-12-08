@@ -473,7 +473,7 @@ export function toNote(raw: unknown): Note | null {
   };
 }
 
-const EMAIL_STATUSES: EmailLog['status'][] = ['delivered', 'opened', 'bounced', 'spam_complaint', 'queued'];
+const EMAIL_STATUSES: EmailLog['status'][] = ['delivered', 'opened', 'bounced', 'spam_complaint', 'queued', 'sent', 'failed'];
 
 /** `EmailLog` `{ id, recipient, subject, kind, orderReference, status, bounceReason, createdAt }`. */
 export function toEmail(raw: unknown): EmailLog | null {
@@ -609,12 +609,16 @@ export function toOrder(raw: unknown): OrderView | null {
   };
 }
 
-/** RefundRequest status → where the Paystack refund is. `requested` isn't a stage yet. */
-function refundStage(v: string | undefined): string | undefined {
-  if (!v || v === 'requested' || v === 'declined') return undefined;
-  if (v === 'refunded' || v === 'processed' || v === 'success' || v === 'completed' || v === 'manual') return 'processed';
-  if (v === 'failed' || v === 'error') return 'failed';
-  return 'processing';
+/** Badge key for a refund stage (see `refundStage`). A refund keeps the order `paid`, so this sits next to the order status. */
+export const refundBadge = (stage: string | undefined): string | undefined =>
+  stage === 'requested' ? 'refund_requested' : stage === 'failed' ? 'refund_failed' : stage === 'processed' ? 'refunded' : undefined;
+
+/**
+ * Latest refund's status, as the backend sends it: `requested` (sent to Paystack, waiting for it to
+ * confirm), `processed` (confirmed) or `failed` (`refundFailureReason` says why). Undefined when null.
+ */
+function refundStage(v: string | undefined): 'requested' | 'processed' | 'failed' | undefined {
+  return v === 'requested' || v === 'processed' || v === 'failed' ? v : undefined;
 }
 
 export type TicketView = {
@@ -1138,17 +1142,27 @@ export type SettingsView = {
   reviewUnverifiedHosts: boolean;
   requireKycForPaidEvents: boolean;
   updatedAt?: string;
+  /**
+   * False when the backend response was missing any of the four settings. The form then refuses to
+   * save, so a changed or broken response can't write 0% commission and safety toggles off platform-wide.
+   */
+  complete: boolean;
 };
 
 /** `PlatformSettings` `{ id, commissionPercent, payoutDelayDays, reviewUnverifiedHosts, requireKycForPaidEvents, updatedAt }`. */
 export function toSettings(raw: unknown): SettingsView {
   const r = obj(raw);
+  const commission = pickNum(r, 'commissionPercent');
+  const delay = pickNum(r, 'payoutDelayDays');
+  const review = pickBool(r, 'reviewUnverifiedHosts');
+  const kyc = pickBool(r, 'requireKycForPaidEvents');
   return {
-    commissionPercent: n(pickNum(r, 'commissionPercent')),
-    payoutDelayDays: n(pickNum(r, 'payoutDelayDays')),
-    reviewUnverifiedHosts: pickBool(r, 'reviewUnverifiedHosts') ?? false,
-    requireKycForPaidEvents: pickBool(r, 'requireKycForPaidEvents') ?? false,
+    commissionPercent: n(commission),
+    payoutDelayDays: n(delay),
+    reviewUnverifiedHosts: review ?? false,
+    requireKycForPaidEvents: kyc ?? false,
     updatedAt: pickStr(r, 'updatedAt'),
+    complete: commission !== undefined && delay !== undefined && review !== undefined && kyc !== undefined,
   };
 }
 

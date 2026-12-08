@@ -8,9 +8,17 @@ import type { SettingsView } from '@/server/api/mappers';
 
 export function SettingsForm({ settings, canEdit }: { settings: SettingsView; canEdit: boolean }) {
   const [state, action, pending] = useActionState(updateSettings, null);
+  // Never offer to save values we filled in ourselves: that would write them platform-wide.
+  const editable = canEdit && settings.complete;
   return (
     <form action={action} className="space-y-5 p-5">
-      <fieldset disabled={!canEdit} className="space-y-5 disabled:opacity-70">
+      {!settings.complete && (
+        <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          The current settings didn’t load correctly, so the values below may be wrong. Saving is turned off to avoid
+          overwriting the real ones. Reload the page; if this keeps happening, check the backend’s /admin/v1/settings response.
+        </p>
+      )}
+      <fieldset disabled={!editable} className="space-y-5 disabled:opacity-70">
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="block">
             <span className="mb-1.5 block text-xs font-semibold">Velo commission (%)</span>
@@ -31,7 +39,7 @@ export function SettingsForm({ settings, canEdit }: { settings: SettingsView; ca
           {state.ok ? state.message : state.error}
         </p>
       )}
-      {canEdit && (
+      {editable && (
         <Button type="submit" disabled={pending} className="h-10 rounded-xl px-5 font-bold">
           {pending ? 'Saving…' : 'Save settings'}
         </Button>

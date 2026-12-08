@@ -59,7 +59,8 @@ export type EmailLog = {
   kind: EmailKind;
   subject: string;
   sentAt: string;
-  status: 'delivered' | 'opened' | 'bounced' | 'spam_complaint' | 'queued';
+  /** queued (sending) → sent (our mail server accepted it) or failed (never left) → delivered / opened / bounced / spam_complaint. */
+  status: 'delivered' | 'opened' | 'bounced' | 'spam_complaint' | 'queued' | 'sent' | 'failed';
   /** Why it bounced, from the provider. */
   bounceReason?: string;
 };

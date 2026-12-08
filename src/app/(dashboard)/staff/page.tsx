@@ -38,7 +38,7 @@ export default async function StaffPage() {
             disabledReason={noRole}
           >
             <TextField label="Full name" name="name" required autoComplete="off" />
-            <TextField label="Work email" name="email" type="email" required placeholder="name@velo.events" autoComplete="off" />
+            <TextField label="Email" name="email" type="email" required placeholder="name@company.com" autoComplete="off" />
             <SelectField label="Role" name="role" defaultValue="support" options={roleOptions} />
           </ActionDialog>
         }

@@ -80,7 +80,7 @@ export function SignInForm({ next, initial }: { next: string; initial: SignInSta
     <form key="password" onSubmit={submit} className="mt-8 space-y-4">
       <input type="hidden" name="intent" value="password" />
       <input type="hidden" name="next" value={next} />
-      <TextField label="Email" name="email" type="email" required autoComplete="username" autoFocus={!state.email} defaultValue={state.email} placeholder="you@velo.events" />
+      <TextField label="Email" name="email" type="email" required autoComplete="username" autoFocus={!state.email} defaultValue={state.email} placeholder="you@example.com" />
       <TextField label="Password" name="password" type="password" required autoComplete="current-password" autoFocus={!!state.email} />
       {error}
       <Button type="submit" disabled={pending} className="h-11 w-full rounded-xl text-sm font-bold">

@@ -1,3 +1,4 @@
+import { refundBadge } from '@/server/api/mappers';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ActionDialog } from '@/components/action-dialog';
@@ -18,7 +19,7 @@ export default async function OrdersPage({ searchParams }: PageProps<'/orders'>)
   const admin = await requireAdmin();
   const sp = await searchParams;
   const q = str(sp.q);
-  const status = pickParam(sp.status, ['paid', 'free', 'refund_requested', 'refunded'] as const);
+  const status = pickParam(sp.status, ['paid', 'free', 'refund_requested', 'refund_failed', 'refunded'] as const);
   const page = num(sp.page);
   // Set by links from an event (its orders) or a user (what they bought).
   const eventId = isUuid(str(sp.eventId)) ? str(sp.eventId) : undefined;
@@ -45,7 +46,7 @@ export default async function OrdersPage({ searchParams }: PageProps<'/orders'>)
         q={q}
         placeholder="Search by reference, ticket code, buyer or event"
         hidden={{ eventId, userId }}
-        selects={[{ name: 'status', value: status, label: 'Status', options: [['refund_requested', 'Refund requested'], ['paid', 'Paid'], ['free', 'Free'], ['refunded', 'Refunded']] }]}
+        selects={[{ name: 'status', value: status, label: 'Status', options: [['refund_requested', 'Refund requested'], ['refund_failed', 'Refund failed'], ['paid', 'Paid'], ['free', 'Free'], ['refunded', 'Refunded']] }]}
       />
       <ActiveFilters
         params={filters}
@@ -108,13 +109,15 @@ export default async function OrdersPage({ searchParams }: PageProps<'/orders'>)
                     {o.buyerEmail && <span className="block text-xs text-muted-foreground">{o.buyerEmail}</span>}
                   </TableCell>
                   <TableCell>
-                    <Status value={o.status} />
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      <Status value={o.status} />
+                      {/* A ticket refund leaves the order paid; the refund's own stage shows beside it. */}
+                      {refundBadge(o.refundStatus) && refundBadge(o.refundStatus) !== o.status && <Status value={refundBadge(o.refundStatus)!} />}
+                    </span>
                     {o.refundReason && <span className="mt-1 block max-w-48 text-xs text-muted-foreground">“{o.refundReason}”</span>}
-                    {o.refundStatus === 'failed' ? (
-                      <span className="mt-1 block max-w-48 text-xs text-[#ff8a8a]">Refund failed{o.refundFailureReason ? `: ${o.refundFailureReason}` : ''}</span>
-                    ) : o.refundStatus === 'processing' ? (
-                      <span className="mt-1 block text-xs text-muted-foreground">Refund processing</span>
-                    ) : null}
+                    {o.refundStatus === 'failed' && o.refundFailureReason && (
+                      <span className="mt-1 block max-w-48 text-xs text-[#ff8a8a]">{o.refundFailureReason}</span>
+                    )}
                   </TableCell>
                   <TableCell className="text-right">
                     {o.total !== undefined ? formatNaira(o.total) : '—'}

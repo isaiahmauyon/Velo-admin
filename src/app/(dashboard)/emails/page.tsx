@@ -14,7 +14,7 @@ import type { EmailLog } from '@/server/types';
 
 export const metadata: Metadata = { title: 'Email log' };
 
-const statuses = ['bounced', 'spam_complaint', 'opened', 'delivered', 'queued'] as const satisfies readonly EmailLog['status'][];
+const statuses = ['failed', 'bounced', 'spam_complaint', 'opened', 'delivered', 'sent', 'queued'] as const satisfies readonly EmailLog['status'][];
 const kinds = Object.keys(emailKindLabels) as EmailLog['kind'][];
 
 export default async function EmailsPage({ searchParams }: PageProps<'/emails'>) {
@@ -76,7 +76,7 @@ export default async function EmailsPage({ searchParams }: PageProps<'/emails'>)
         placeholder="Search by subject, address or order reference"
         hidden={{ orderId, userId }}
         selects={[
-          { name: 'status', value: status, label: 'Status', options: [['bounced', 'Bounced'], ['spam_complaint', 'Marked as spam'], ['opened', 'Opened'], ['delivered', 'Delivered'], ['queued', 'Sending']] },
+          { name: 'status', value: status, label: 'Status', options: [['failed', 'Failed'], ['bounced', 'Bounced'], ['spam_complaint', 'Marked as spam'], ['opened', 'Opened'], ['delivered', 'Delivered'], ['sent', 'Sent'], ['queued', 'Sending']] },
           { name: 'kind', value: kind, label: 'Type', options: kinds.map((k) => [k, emailKindLabels[k]]) },
         ]}
       >
