@@ -5,6 +5,7 @@ import { ActiveFilters, Card, Empty, Filters, PageHeader, Pagination, Status, nu
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { formatDate, formatNaira } from '@/lib/format';
 import { fetchEvents } from '@/server/api/events';
+import { fetchEventPayoutTotals } from '@/server/api/payouts';
 import { isUuid } from '@/server/api/raw';
 
 export const metadata: Metadata = { title: 'Events' };
@@ -21,6 +22,7 @@ export default async function EventsPage({ searchParams }: PageProps<'/events'>)
   const from = fromParam && /^\d{4}-\d{2}-\d{2}$/.test(fromParam) ? fromParam : undefined;
   const filters = { q, status, hostId, from };
   const result = await fetchEvents({ ...filters, page: num(sp.page) });
+  const payoutTotals = await fetchEventPayoutTotals(result.items.map((event) => event.id));
   const hostName = hostId ? result.items.find((e) => e.hostId === hostId)?.hostName : undefined;
 
   return (
@@ -56,6 +58,7 @@ export default async function EventsPage({ searchParams }: PageProps<'/events'>)
                 <TableHead className="text-right">Sold</TableHead>
                 <TableHead className="text-right">Ticket sales</TableHead>
                 <TableHead className="text-right">Velo</TableHead>
+                <TableHead className="text-right">Host payouts</TableHead>
               </tr>
             </TableHeader>
             <TableBody>
@@ -79,6 +82,7 @@ export default async function EventsPage({ searchParams }: PageProps<'/events'>)
                   </TableCell>
                   <TableCell className="text-right font-medium tabular-nums">{e.gross !== undefined ? formatNaira(e.gross) : '—'}</TableCell>
                   <TableCell className="text-right tabular-nums text-muted-foreground">{e.commission !== undefined ? formatNaira(e.commission) : '—'}</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatNaira(payoutTotals.get(e.id) ?? 0)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>

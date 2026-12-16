@@ -18,6 +18,25 @@ export async function fetchPayouts(f: PayoutFilter): Promise<AdminPage<PayoutVie
   return toPage(raw, toPayout);
 }
 
+/** Sum every payout record for the given events, including records across payout pages. */
+export async function fetchEventPayoutTotals(eventIds: string[]): Promise<Map<string, number>> {
+  const entries = await Promise.all(
+    eventIds.map(async (eventId) => {
+      let total = 0;
+      let page = 1;
+      let pages = 1;
+      while (page <= pages) {
+        const result = await fetchPayouts({ eventId, page });
+        total += result.items.reduce((sum, payout) => sum + payout.amount, 0);
+        pages = result.pages;
+        page += 1;
+      }
+      return [eventId, total] as const;
+    }),
+  );
+  return new Map(entries);
+}
+
 export async function fetchPayoutTotals(): Promise<PayoutTotals> {
   return toPayoutTotals(await adminFetch<unknown>('/admin/v1/payouts/totals'));
 }
