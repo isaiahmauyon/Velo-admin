@@ -73,9 +73,9 @@ export default async function OrderPage({ params }: PageProps<'/orders/[id]'>) {
                 action={verifyPayment}
                 fields={{ id: order.id }}
                 tone="outline"
-                label="Check with Paystack"
-                title="Ask Paystack if this was paid?"
-                description="If Paystack shows a successful charge, Velo issues the tickets and emails them to the buyer. If not, nothing changes."
+                label="Check payment"
+                title="Ask the payment provider if this was paid?"
+                description="If the provider confirms a successful charge, Velo issues the tickets and emails them to the buyer. If not, nothing changes."
                 reason="none"
                 confirmLabel="Check"
                 disabledReason={payments}

@@ -41,6 +41,7 @@ const sections = [
     title: 'Admin',
     items: [
       { title: 'Privacy requests', href: '/privacy', icon: Lock1, count: 'privacy' as const },
+      { title: 'Send notification', href: '/notifications', icon: MessageText1 },
       { title: 'Email log', href: '/emails', icon: DirectInbox },
       { title: 'Staff', href: '/staff', icon: People },
       { title: 'Audit log', href: '/audit', icon: DocumentText },

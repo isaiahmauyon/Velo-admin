@@ -11,6 +11,7 @@ import { toPromo, toStaff, toVerifyResult } from './api/mappers';
 import { isUuid, obj, pickStr } from './api/raw';
 import type { Admin, AdminRole } from './types';
 import { requirePermission } from './auth';
+import { previewNotification, sendNotification, type NotificationAudience } from './api/notifications';
 
 // Every mutation in the console, sent to the backend's Admin API (guide §4.2–§4.5). The backend
 // checks the permission again, validates the reason and writes the audit log, so nothing is
@@ -60,6 +61,71 @@ const post = (path: string, body?: unknown, idempotencyKey?: string) => adminFet
 const patch = (path: string, body: unknown) => adminFetch<unknown>(path, { method: 'PATCH', body });
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+type NotificationPreviewResult =
+  | { ok: true; recipients: number; withDevices: number }
+  | { ok: false; error: string };
+
+function notificationAudience(value: string): NotificationAudience {
+  if (value === 'ALL' || value === 'ATTENDEES' || value === 'ORGANIZERS' || value === 'EVENT_GUESTS' || value === 'USERS') return value;
+  throw new Invalid('Pick an audience.');
+}
+
+function notificationBody(form: FormData) {
+  const audience = notificationAudience(field(form, 'audience'));
+  const eventId = field(form, 'eventId');
+  const userText = field(form, 'userIds');
+  const userIds = userText
+    ? userText.split(/[\n,\s]+/).map((id) => id.trim()).filter(Boolean)
+    : undefined;
+
+  if (audience === 'EVENT_GUESTS' && !isUuid(eventId)) throw new Invalid('Choose an event for event guests.');
+  if (audience === 'USERS') {
+    if (!userIds?.length) throw new Invalid('Add at least one user ID.');
+    if (userIds.length > 500) throw new Invalid('Choose no more than 500 users.');
+    if (userIds.some((id) => !isUuid(id))) throw new Invalid('Every user ID must be a valid UUID.');
+  }
+  return { audience, eventId: audience === 'EVENT_GUESTS' ? eventId : undefined, userIds: audience === 'USERS' ? userIds : undefined };
+}
+
+export async function previewNotificationAction(_p: NotificationPreviewResult | null, form: FormData): Promise<NotificationPreviewResult> {
+  try {
+    await requirePermission('notifications.send');
+    const body = notificationBody(form);
+    const result = await previewNotification(body);
+    return { ok: true, recipients: result.recipients, withDevices: result.withDevices };
+  } catch (e) {
+    unstable_rethrow(e);
+    if (e instanceof Invalid) return { ok: false, error: e.message };
+    if (e instanceof ApiError && e.status === 403) return { ok: false, error: e.message || 'You don’t have permission to do that.' };
+    return { ok: false, error: errorMessage(e) };
+  }
+}
+
+export async function sendNotificationAction(_p: ActionResult | null, form: FormData): Promise<ActionResult> {
+  return call('notifications.send', async () => {
+    const audienceBody = notificationBody(form);
+    const title = field(form, 'title');
+    const message = field(form, 'message');
+    const actionUrl = field(form, 'actionUrl');
+    const reason = reasonFrom(form);
+    if (!title) throw new Invalid('Add a title.');
+    if (title.length > 80) throw new Invalid('The title can be at most 80 characters.');
+    if (!message) throw new Invalid('Add a message.');
+    if (message.length > 300) throw new Invalid('The message can be at most 300 characters.');
+    if (actionUrl && (!actionUrl.startsWith('/') || actionUrl.startsWith('//'))) throw new Invalid('The link must be a Velo path starting with /.');
+    const push = field(form, 'push') === 'true';
+    const result = await sendNotification({
+      ...audienceBody,
+      title,
+      message,
+      actionUrl: actionUrl || undefined,
+      push,
+      reason,
+    });
+    return `Notification queued for ${result.recipients} recipient${result.recipients === 1 ? '' : 's'}${result.push ? ' with push enabled' : ' without push'}.`;
+  });
+}
 
 /** "4 Dec 2026, 14:30" in Lagos time, or undefined for a missing or bad date. */
 const lagosDateTime = (iso: string | undefined) =>
@@ -126,8 +192,8 @@ export async function cancelEvent(_p: ActionResult | null, form: FormData): Prom
     const result = await post(`/admin/v1/events/${id}/cancel`, { reason, confirm }, idempotencyKey(form, id, confirm, reason));
     const refunded = typeof (result as { refunded?: unknown })?.refunded === 'number' ? (result as { refunded: number }).refunded : null;
     return refunded === null
-      ? 'Event cancelled. Refunds are queued with Paystack and every guest is emailed.'
-      : `Event cancelled. ${refunded} refund${refunded === 1 ? '' : 's'} queued with Paystack and every guest emailed.`;
+      ? 'Event cancelled. Refunds are queued with the payment provider and every guest is emailed.'
+      : `Event cancelled. ${refunded} refund${refunded === 1 ? '' : 's'} queued with the payment provider and every guest emailed.`;
   });
 }
 
@@ -199,7 +265,7 @@ export async function refundOrder(_p: ActionResult | null, form: FormData): Prom
     const id = idFrom(form, 'order');
     const reason = reasonFrom(form);
     await post(`/admin/v1/orders/${id}/refund`, { reason }, idempotencyKey(form, id, reason));
-    return 'Refund sent to Paystack. The tickets are cancelled.';
+    return 'Refund sent to the payment provider. The tickets are cancelled.';
   });
 }
 
@@ -283,14 +349,14 @@ export async function replayWebhook(_p: ActionResult | null, form: FormData): Pr
   });
 }
 
-/** Asks Paystack whether a checkout was paid, and issues the tickets if it was. Field: `id`. */
+/** Asks the payment provider whether a checkout was paid, and issues the tickets if it was. Field: `id`. */
 export async function verifyPayment(_p: ActionResult | null, form: FormData): Promise<ActionResult> {
   return call('payments.manage', async () => {
     const id = idFrom(form, 'checkout');
     const r = toVerifyResult(await post(`/admin/v1/payments/attempts/${id}/verify`));
     if (r.message) return r.message;
-    if (r.tickets) return `Paystack shows it paid. ${r.tickets} ticket${r.tickets === 1 ? '' : 's'} issued.`;
-    return r.status ? `Paystack says: ${r.status.replace(/_/g, ' ')}.` : 'Checked with Paystack.';
+    if (r.tickets) return `The provider confirmed payment. ${r.tickets} ticket${r.tickets === 1 ? '' : 's'} issued.`;
+    return r.status ? `Payment status: ${r.status.replace(/_/g, ' ')}.` : 'Payment checked.';
   });
 }
 
@@ -301,7 +367,7 @@ export async function respondToDispute(_p: ActionResult | null, form: FormData):
     const decision = field(form, 'decision');
     if (decision !== 'contest' && decision !== 'accept') throw new Invalid('Pick contest or accept.');
     await post(`/admin/v1/disputes/${id}/respond`, { decision, reason: reasonFrom(form) });
-    return decision === 'contest' ? 'Evidence sent to Paystack. The bank decides, usually within 2 weeks.' : 'Chargeback accepted. The order is refunded and its tickets voided.';
+    return decision === 'contest' ? 'Evidence sent to the payment provider. The bank decides, usually within 2 weeks.' : 'Chargeback accepted. The order is refunded and its tickets voided.';
   });
 }
 

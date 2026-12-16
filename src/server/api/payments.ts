@@ -11,7 +11,7 @@ export async function fetchPaymentProblems(): Promise<PaymentProblems> {
 
 export type WebhookStatus = 'failed' | 'processed';
 
-/** Paystack webhooks Velo received, newest first (the backend's order). `status` is a free string on the backend. */
+/** Payment webhooks Velo received, newest first (the backend's order). `status` is a free string on the backend. */
 export async function fetchWebhooks(f: { status?: WebhookStatus; page?: number } = {}): Promise<AdminPage<WebhookView>> {
   return toPage(await adminFetch<unknown>('/admin/v1/payments/webhooks', { query: { status: f.status, page: f.page ?? 1, pageSize: PAGE_SIZE } }), toWebhook);
 }

@@ -39,7 +39,7 @@ export default async function OrdersPage({ searchParams }: PageProps<'/orders'>)
     <>
       <PageHeader
         title="Orders"
-        description="Every ticket purchase. Refunds go back through Paystack; the buyer keeps paying the service fee, and the host’s payout drops by their share."
+        description="Every ticket purchase. Refunds go back through the payment provider; the buyer keeps paying the service fee, and the host’s payout drops by their share."
         actions={<DownloadLink href={`/api/orders/export${queryString(filters)}`}>Export CSV</DownloadLink>}
       />
       <Filters

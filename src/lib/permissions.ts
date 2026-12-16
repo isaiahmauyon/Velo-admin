@@ -23,10 +23,11 @@ export type Permission =
   | 'notes.write'
   | 'emails.manage'
   | 'promos.manage'
-  | 'content.moderate';
+  | 'content.moderate'
+  | 'notifications.send';
 
 const grants: Record<AdminRole, Permission[]> = {
-  owner: ['events.moderate', 'events.feature', 'events.review', 'events.cancel', 'users.suspend', 'hosts.verify', 'orders.refund', 'orders.support', 'payouts.manage', 'payments.manage', 'reports.resolve', 'privacy.handle', 'settings.edit', 'staff.manage', 'notes.write', 'emails.manage', 'promos.manage', 'content.moderate'],
+  owner: ['events.moderate', 'events.feature', 'events.review', 'events.cancel', 'users.suspend', 'hosts.verify', 'orders.refund', 'orders.support', 'payouts.manage', 'payments.manage', 'reports.resolve', 'privacy.handle', 'settings.edit', 'staff.manage', 'notes.write', 'emails.manage', 'promos.manage', 'content.moderate', 'notifications.send'],
   finance: ['orders.refund', 'orders.support', 'payouts.manage', 'payments.manage', 'notes.write', 'emails.manage', 'promos.manage'],
   trust: ['events.moderate', 'events.feature', 'events.review', 'users.suspend', 'hosts.verify', 'reports.resolve', 'notes.write', 'content.moderate'],
   support: ['orders.support', 'reports.resolve', 'privacy.handle', 'notes.write', 'content.moderate'],

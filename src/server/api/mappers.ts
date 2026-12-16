@@ -132,7 +132,7 @@ export type PayoutView = {
   hostUserId?: string;
   hostName?: string;
   hostEmail?: string;
-  /** Paystack transfer code, once the transfer started. */
+  /** Payment provider transfer code, once the transfer started. */
   transferCode?: string;
   createdAt?: string;
   scheduledFor?: string;
@@ -523,7 +523,7 @@ export type OrderStatusView = string;
 
 export type OrderView = {
   id: string;
-  /** The Paystack reference, or the order code when there's no reference. */
+  /** The payment provider reference, or the order code when there's no reference. */
   reference: string;
   status: OrderStatusView;
   eventId?: string;
@@ -544,7 +544,7 @@ export type OrderView = {
   refunded?: number;
   refundReason?: string;
   refundedAt?: string;
-  /** processing | processed | failed, when the backend says where the Paystack refund is. */
+  /** processing | processed | failed, when the backend says where the provider refund is. */
   refundStatus?: string;
   refundFailureReason?: string;
   lastEmailedAt?: string;
@@ -614,7 +614,7 @@ export const refundBadge = (stage: string | undefined): string | undefined =>
   stage === 'requested' ? 'refund_requested' : stage === 'failed' ? 'refund_failed' : stage === 'processed' ? 'refunded' : undefined;
 
 /**
- * Latest refund's status, as the backend sends it: `requested` (sent to Paystack, waiting for it to
+ * Latest refund's status, as the backend sends it: `requested` (sent to the payment provider, waiting for it to
  * confirm), `processed` (confirmed) or `failed` (`refundFailureReason` says why). Undefined when null.
  */
 function refundStage(v: string | undefined): 'requested' | 'processed' | 'failed' | undefined {
@@ -888,7 +888,7 @@ export function toFailedRefund(raw: unknown): FailedRefundView | null {
 
 /**
  * One of `stuckCheckouts` on `GET /payments/problems`: a payment attempt that started but never
- * heard back from Paystack. openapi types the response as a map, so the keys are expected names.
+ * heard back from the payment provider. openapi types the response as a map, so the keys are expected names.
  * `id` is the attempt id that `POST /payments/attempts/{id}/verify` takes.
  */
 export type StuckCheckoutView = {

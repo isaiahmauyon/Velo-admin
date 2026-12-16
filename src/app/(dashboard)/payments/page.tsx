@@ -65,7 +65,7 @@ export default async function PaymentsPage({ searchParams }: PageProps<'/payment
 
   return (
     <>
-      <PageHeader title="Payment checks" description="Where Paystack and Velo disagree. Anything here means someone may have paid without getting tickets, or Velo may lose money." />
+      <PageHeader title="Payment checks" description="Where the payment provider and Velo disagree. Anything here means someone may have paid without getting tickets, or Velo may lose money." />
 
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         {tiles.map((t) => (
@@ -130,7 +130,7 @@ export default async function PaymentsPage({ searchParams }: PageProps<'/payment
                           fields={{ id: d.id, decision: 'contest' }}
                           label="Contest"
                           title="Contest with evidence"
-                          description={<>Open the {orderLink} first: door scans and the ticket email are the strongest evidence. Paystack sends what you write to the bank.</>}
+                          description={<>Open the {orderLink} first: door scans and the ticket email are the strongest evidence. The payment provider sends what you write to the bank.</>}
                           reasonPlaceholder="Evidence summary: scan times, emails sent, device or IP match"
                           disabledReason={noRole}
                         />
@@ -149,7 +149,7 @@ export default async function PaymentsPage({ searchParams }: PageProps<'/payment
         <Card>
           <div id="webhooks" className="scroll-mt-6" />
           <CardHeader
-            title="Paystack webhooks"
+            title="Payment webhooks"
             action={problems.failedWebhooks > 0 ? <span className="text-xs text-[#ff8a8a]">{problems.failedWebhooks} failed</span> : undefined}
           />
           <StatusTabs
@@ -240,10 +240,10 @@ export default async function PaymentsPage({ searchParams }: PageProps<'/payment
                       fields={{ id: c.id }}
                       tone="outline"
                       label="Verify"
-                      title="Ask Paystack if this was paid?"
-                      description="If Paystack shows a successful charge, Velo issues the tickets and emails them to the buyer. If not, nothing changes."
+                      title="Ask the payment provider if this was paid?"
+                      description="If the provider confirms a successful charge, Velo issues the tickets and emails them to the buyer. If not, nothing changes."
                       reason="none"
-                      confirmLabel="Check with Paystack"
+                      confirmLabel="Check payment"
                       disabledReason={noRole}
                     />
                   </li>
@@ -252,10 +252,10 @@ export default async function PaymentsPage({ searchParams }: PageProps<'/payment
             ) : problems.stuck ? (
               <div className="px-5 pb-5 text-sm">
                 <p>
-                  <b className="text-white">{problems.stuck}</b> checkout{problems.stuck === 1 ? '' : 's'} started but never heard back from Paystack.
+                  <b className="text-white">{problems.stuck}</b> checkout{problems.stuck === 1 ? '' : 's'} started but never heard back from the payment provider.
                 </p>
                 <p className="mt-1.5 text-xs text-muted-foreground">
-                  When a buyer says they paid but got no tickets, search their reference in <Link href="/orders" className="text-lime hover:underline">Orders</Link> and use <b>Check with Paystack</b> on the order.
+                  When a buyer says they paid but got no tickets, search their reference in <Link href="/orders" className="text-lime hover:underline">Orders</Link> and use <b>Check payment</b> on the order.
                 </p>
               </div>
             ) : (
