@@ -155,7 +155,7 @@ export async function acceptInvite(prev: InviteState, form: FormData): Promise<I
 
   const password = String(form.get('password') ?? '');
   const confirm = String(form.get('confirm') ?? '');
-  if (password.length < MIN_PASSWORD) return { step: 'password', error: `Use at least ${MIN_PASSWORD} characters.` };
+  if (password.length < MIN_PASSWORD || !/\d/.test(password)) return { step: 'password', error: `Use at least ${MIN_PASSWORD} characters, including a number.` };
   if (password !== confirm) return { step: 'password', error: 'The two passwords don’t match.' };
   let result: Enrolment & { qrCode?: unknown };
   try {

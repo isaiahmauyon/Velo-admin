@@ -95,7 +95,7 @@ export function InviteForm({ token, email }: { token: string; email?: string }) 
       <p className="text-sm text-muted-foreground">
         <span className="font-semibold text-white">Step 1 of 2.</span> Choose a password.
       </p>
-      <TextField label="New password" name="password" type="password" required minLength={8} autoComplete="new-password" autoFocus hint="At least 8 characters." />
+      <TextField label="New password" name="password" type="password" required minLength={8} autoComplete="new-password" autoFocus hint="At least 8 characters, including a number." />
       <TextField label="Type it again" name="confirm" type="password" required minLength={8} autoComplete="new-password" />
       {error}
       <Button type="submit" disabled={pending} className="h-11 w-full rounded-xl text-sm font-bold">
