@@ -33,6 +33,8 @@ const sections = [
     items: [
       { title: 'Orders', href: '/orders', icon: Receipt2, count: 'orders' as const },
       { title: 'Payouts', href: '/payouts', icon: Wallet3, count: 'payouts' as const },
+      { title: 'Payout reviews', href: '/payout-reviews', icon: Wallet3 },
+      { title: 'Fee income', href: '/fee-income', icon: Wallet3 },
       { title: 'Payment checks', href: '/payments', icon: Card, count: 'payments' as const },
       { title: 'Promo codes', href: '/promos', icon: TicketDiscount },
     ],
@@ -68,7 +70,7 @@ export function Sidebar({
         <div key={section.title}>
           <p className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground/70">{section.title}</p>
           <ul className="space-y-0.5">
-            {section.items.map(({ title, href, icon: Icon, ...rest }) => {
+            {section.items.filter((item) => item.href !== '/fee-income' || admin.role === 'owner' || admin.role === 'finance').map(({ title, href, icon: Icon, ...rest }) => {
               const active = href === '/' ? pathname === '/' : pathname.startsWith(href);
               const count = 'count' in rest && rest.count ? counts[rest.count] : 0;
               return (

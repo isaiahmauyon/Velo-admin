@@ -514,15 +514,39 @@ export async function updateSettings(_p: ActionResult | null, form: FormData): P
   return call('settings.edit', async () => {
     const commission = Number(field(form, 'commissionPercent'));
     const delay = Number(field(form, 'payoutDelayDays'));
+    const selfieThresholdNaira = Number(field(form, 'selfieThresholdNaira'));
+    const bankChangeHoldHours = Number(field(form, 'bankChangeHoldHours'));
+    const identityGraceDays = Number(field(form, 'identityGraceDays'));
     if (!Number.isInteger(commission) || commission < 0 || commission > 20) throw new Invalid('Commission must be a whole number between 0% and 20%.');
     if (!Number.isInteger(delay) || delay < 0 || delay > 30) throw new Invalid('Payout delay must be a whole number of days, 0 to 30.');
+    if (!Number.isSafeInteger(selfieThresholdNaira) || selfieThresholdNaira < 0) throw new Invalid('Selfie threshold must be zero or more naira.');
+    if (!Number.isInteger(bankChangeHoldHours) || bankChangeHoldHours < 0 || bankChangeHoldHours > 168) throw new Invalid('Bank change hold must be 0 to 168 hours.');
+    if (!Number.isInteger(identityGraceDays) || identityGraceDays < 0 || identityGraceDays > 90) throw new Invalid('Identity grace period must be 0 to 90 days.');
     await patch('/admin/v1/settings', {
       commissionPercent: commission,
       payoutDelayDays: delay,
       reviewUnverifiedHosts: form.get('reviewUnverifiedHosts') === 'on',
       requireKycForPaidEvents: form.get('requireKycForPaidEvents') === 'on',
+      selfieThresholdKobo: selfieThresholdNaira * 100,
+      bankChangeHoldHours,
+      identityGraceDays,
     });
     return 'Settings saved. New orders use them right away.';
+  });
+}
+
+export async function payoutAccountAction(_p: ActionResult | null, form: FormData): Promise<ActionResult> {
+  const action = field(form, 'action');
+  const apiAction = ['approve', 'reject', 'freeze', 'unfreeze'].includes(action) ? action : '';
+  return call('payouts.manage', async () => {
+    const hostId = idFrom(form, 'host');
+    const reason = reasonFrom(form);
+    if (!apiAction) throw new Invalid('Choose a valid payout account action.');
+    await post(`/admin/v1/hosts/${hostId}/payout-account/${apiAction}`, { reason });
+    revalidatePath('/hosts');
+    revalidatePath(`/hosts/${hostId}`);
+    revalidatePath('/payout-reviews');
+    return ({ approve: 'Payout account approved.', reject: 'Payout account rejected.', freeze: 'Payouts frozen.', unfreeze: 'Payouts resumed.' } as Record<string,string>)[apiAction];
   });
 }
 

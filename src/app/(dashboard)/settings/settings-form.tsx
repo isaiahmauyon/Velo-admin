@@ -25,6 +25,9 @@ export function SettingsForm({ settings, canEdit }: { settings: SettingsView; ca
             <Input name="commissionPercent" type="number" step="1" min={0} max={20} defaultValue={settings.commissionPercent} className="h-10 rounded-xl" />
             <span className="mt-1 block text-xs text-muted-foreground">Whole percent, 0 to 20. Taken from the host’s share of each paid ticket.</span>
           </label>
+          <label className="block"><span className="mb-1.5 block text-xs font-semibold">Selfie threshold (₦)</span><Input name="selfieThresholdNaira" type="number" step="1" min={0} defaultValue={settings.selfieThresholdKobo / 100} className="h-10 rounded-xl" /><span className="mt-1 block text-xs text-muted-foreground">Lifetime payout level that triggers an organizer selfie check.</span></label>
+          <label className="block"><span className="mb-1.5 block text-xs font-semibold">Bank change hold (hours)</span><Input name="bankChangeHoldHours" type="number" step="1" min={0} max={168} defaultValue={settings.bankChangeHoldHours} className="h-10 rounded-xl" /></label>
+          <label className="block"><span className="mb-1.5 block text-xs font-semibold">Identity grace period (days)</span><Input name="identityGraceDays" type="number" step="1" min={0} max={90} defaultValue={settings.identityGraceDays} className="h-10 rounded-xl" /></label>
           <label className="block">
             <span className="mb-1.5 block text-xs font-semibold">Payout delay (days)</span>
             <Input name="payoutDelayDays" type="number" step="1" min={0} max={30} defaultValue={settings.payoutDelayDays} className="h-10 rounded-xl" />

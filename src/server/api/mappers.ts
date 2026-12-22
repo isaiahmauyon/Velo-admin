@@ -296,6 +296,7 @@ export type HostView = {
   kycDocument?: string;
   kycNote?: string;
   bank?: { bankName: string; accountLast4?: string; accountName?: string };
+  payoutAccount?: PayoutIdentityView;
   /** The list endpoint may flag an unconfirmed bank change; detail sends `bankRisk` instead. */
   bankUnconfirmed?: boolean;
   events?: number;
@@ -306,6 +307,17 @@ export type HostView = {
   /** The owner's last activity, when the row carries it. */
   lastSeenAt?: string;
 };
+
+export type PayoutIdentityView = {
+  legalName?: string; accountName?: string; bvnLast4?: string; identityVerifiedAt?: string;
+  identityDueAt?: string; selfieVerifiedAt?: string; reviewStatus?: string; reviewNote?: string;
+  frozen: boolean; pendingChange?: { bankName?: string; last4?: string; accountName?: string; requestedAt?: string; activatesAt?: string; needsReview: boolean };
+};
+export function toPayoutIdentity(raw: unknown): PayoutIdentityView | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = obj(raw); const pc = obj(r.pendingChange);
+  return { legalName: pickStr(r,'legalName'), accountName: pickStr(r,'accountName'), bvnLast4: pickStr(r,'bvnLast4'), identityVerifiedAt: pickStr(r,'identityVerifiedAt'), identityDueAt: pickStr(r,'identityDueAt'), selfieVerifiedAt: pickStr(r,'selfieVerifiedAt'), reviewStatus: enumValue(r.reviewStatus), reviewNote: pickStr(r,'reviewNote'), frozen: pickBool(r,'frozen') ?? false, pendingChange: Object.keys(pc).length ? { bankName: pickStr(pc,'bankName'), last4: pickStr(pc,'last4'), accountName: pickStr(pc,'accountName'), requestedAt: pickStr(pc,'requestedAt'), activatesAt: pickStr(pc,'activatesAt'), needsReview: pickBool(pc,'needsReview') ?? false } : undefined };
+}
 
 export function toKyc(v: unknown): KycStatus {
   const k = enumValue(v);
@@ -353,6 +365,7 @@ export function toHost(raw: unknown, fallback: { ownerId?: string; ownerName?: s
     kycDocument: pickStr(r, 'kycDocument', 'kycDocumentType', 'documentType'),
     kycNote: pickStr(r, 'kycNote', 'kycReason', 'kycRejectionReason'),
     bank: toBank(r),
+    payoutAccount: toPayoutIdentity(r.payoutAccount),
     bankUnconfirmed: pickBool(r, 'bankUnconfirmed', 'bankRisk'),
     events: Array.isArray(r.events) ? r.events.length : pickNum(r, 'events', 'eventsCount', 'eventCount'),
     gross: pickKobo(r, 'grossKobo'),
@@ -428,6 +441,7 @@ export type HostDetail = {
   /** Oldest first. */
   bankHistory: BankChangeView[];
   bankRisk: boolean;
+  payoutAccount?: PayoutIdentityView;
 };
 
 /** `GET /hosts/{id}` → `{ host: OrganizerProfile | null, owner: UserSummary, events: number, payouts, bankHistory, bankRisk }`. */
@@ -450,6 +464,7 @@ export function toHostDetail(raw: unknown, id: string): HostDetail | null {
       .sort((a, b) => (b.scheduledFor ?? '').localeCompare(a.scheduledFor ?? '')),
     bankHistory,
     bankRisk: r.bankRisk === true,
+    payoutAccount: toPayoutIdentity(r.payoutAccount),
   };
 }
 
@@ -1141,6 +1156,9 @@ export type SettingsView = {
   payoutDelayDays: number;
   reviewUnverifiedHosts: boolean;
   requireKycForPaidEvents: boolean;
+  selfieThresholdKobo: number;
+  bankChangeHoldHours: number;
+  identityGraceDays: number;
   updatedAt?: string;
   /**
    * False when the backend response was missing any of the four settings. The form then refuses to
@@ -1156,13 +1174,19 @@ export function toSettings(raw: unknown): SettingsView {
   const delay = pickNum(r, 'payoutDelayDays');
   const review = pickBool(r, 'reviewUnverifiedHosts');
   const kyc = pickBool(r, 'requireKycForPaidEvents');
+  const threshold = pickNum(r, 'selfieThresholdKobo');
+  const hold = pickNum(r, 'bankChangeHoldHours');
+  const grace = pickNum(r, 'identityGraceDays');
   return {
     commissionPercent: n(commission),
     payoutDelayDays: n(delay),
     reviewUnverifiedHosts: review ?? false,
     requireKycForPaidEvents: kyc ?? false,
+    selfieThresholdKobo: threshold ?? 50000000,
+    bankChangeHoldHours: hold ?? 48,
+    identityGraceDays: grace ?? 14,
     updatedAt: pickStr(r, 'updatedAt'),
-    complete: commission !== undefined && delay !== undefined && review !== undefined && kyc !== undefined,
+    complete: commission !== undefined && delay !== undefined && review !== undefined && kyc !== undefined && threshold !== undefined && hold !== undefined && grace !== undefined,
   };
 }
 

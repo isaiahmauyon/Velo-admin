@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { formatDate, formatDateTime, formatNaira, timeAgo } from '@/lib/format';
 import { can } from '@/lib/permissions';
-import { addNote, confirmBankChange, holdPayout, reviewHost } from '@/server/api-actions';
+import { addNote, confirmBankChange, holdPayout, payoutAccountAction, reviewHost } from '@/server/api-actions';
 import { fetchHost } from '@/server/api/hosts';
 import { fetchNotes } from '@/server/api/staff-panels';
 import { requireAdmin } from '@/server/auth';
@@ -21,7 +21,7 @@ export default async function HostPage({ params }: PageProps<'/hosts/[id]'>) {
   const admin = await requireAdmin();
   const data = await fetchHost((await params).id);
   if (!data) notFound();
-  const { host, owner, eventCount, payouts, bankHistory, bankRisk } = data;
+  const { host, owner, eventCount, payouts, bankHistory, bankRisk, payoutAccount } = data;
   const notes = await fetchNotes('host', host.id);
   const mayVerify = can(admin.role, 'hosts.verify');
   const verify = mayVerify ? undefined : 'Your role can’t do this.';
@@ -173,6 +173,26 @@ export default async function HostPage({ params }: PageProps<'/hosts/[id]'>) {
               <Field label="Host ID"><code className="text-xs">{host.id}</code></Field>
             </dl>
             {!!host.balanceOwed && <p className="pb-3 text-xs text-muted-foreground">Refunds made after their payout went out. It comes off their next payout.</p>}
+          </Card>
+
+          <Card>
+            <CardHeader title="Payout identity" />
+            {payoutAccount ? <div className="space-y-3 p-5 text-sm">
+              <dl className="grid gap-2 sm:grid-cols-2">
+                <Field label="BVN name">{payoutAccount.legalName ?? '—'}</Field>
+                <Field label="Bank account name">{payoutAccount.pendingChange?.needsReview ? payoutAccount.pendingChange.accountName ?? '—' : payoutAccount.accountName ?? '—'}</Field>
+                <Field label="BVN ending">{payoutAccount.bvnLast4 ? `•••• ${payoutAccount.bvnLast4}` : '—'}</Field>
+                <Field label="Identity verified">{payoutAccount.identityVerifiedAt ? formatDateTime(payoutAccount.identityVerifiedAt) : 'Not verified'}</Field>
+                <Field label="Review status">{payoutAccount.reviewStatus ?? '—'}</Field>
+                <Field label="Payouts">{payoutAccount.frozen ? 'Frozen' : 'Active'}</Field>
+              </dl>
+              {payoutAccount.reviewNote && <p className="text-muted-foreground">{payoutAccount.reviewNote}</p>}
+              {payoutAccount.pendingChange && <p className="rounded-lg bg-amber/10 p-3 text-amber">Pending bank change: {payoutAccount.pendingChange.bankName} ••{payoutAccount.pendingChange.last4}{payoutAccount.pendingChange.activatesAt ? ` · activates ${formatDateTime(payoutAccount.pendingChange.activatesAt)}` : ''}{payoutAccount.pendingChange.needsReview ? ' · needs review' : ''}</p>}
+              {can(admin.role, 'payouts.manage') && <div className="flex flex-wrap gap-2">
+                {payoutAccount.reviewStatus === 'pending' && <><ActionDialog action={payoutAccountAction} fields={{ id: host.id, action: 'approve' }} label="Approve payout account" title="Approve payout account?" description="Confirm the bank account matches the verified identity." /><ActionDialog action={payoutAccountAction} fields={{ id: host.id, action: 'reject' }} label="Reject" tone="danger" title="Reject payout account?" description="Payouts remain held while the organizer corrects their account." /></>}
+                <ActionDialog action={payoutAccountAction} fields={{ id: host.id, action: payoutAccount.frozen ? 'unfreeze' : 'freeze' }} label={payoutAccount.frozen ? 'Unfreeze payouts' : 'Freeze payouts'} tone={payoutAccount.frozen ? 'default' : 'danger'} title={payoutAccount.frozen ? 'Resume payouts?' : 'Freeze payouts?'} description={payoutAccount.frozen ? 'Payouts will resume for this organizer.' : 'Emergency action: all payouts stop and any waiting bank change is cancelled.'} />
+              </div>}
+            </div> : <Empty title="No payout identity details" />}
           </Card>
 
           <Card>
